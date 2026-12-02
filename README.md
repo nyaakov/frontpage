@@ -95,10 +95,10 @@ Each item in `feed.xml` is a normal RSS item. `<link>` points to the original st
 npm install
 npm run dev -- help     # run the CLI from source
 npm run typecheck
-npm run build           # compile to dist/
+npm run compile         # compile to dist/
 ```
 
-`dist/` is committed so that `npm install -g github:...` works without a build step on the user's machine. Run `npm run build` and commit `dist/` along with any change to `src/`.
+`dist/` is committed so that `npm install -g github:...` works without a build step on the user's machine. The script is deliberately not named `build`: npm treats a git dependency with a `build`, `prepare` or install script as needing preparation, and that step breaks `npm install -g`. Run `npm run compile` and commit `dist/` along with any change to `src/`.
 
 | Folder | Contents |
 |---|---|
