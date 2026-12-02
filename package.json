@@ -1,0 +1,31 @@
+{
+  "name": "frontpage",
+  "version": "0.1.0",
+  "description": "A self-hosted, Drudge-style front page built from RSS. Follow anything on the web, pick stories, add your take.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "frontpage": "dist/cli/main.js"
+  },
+  "files": [
+    "dist",
+    "template"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepare": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "dev": "tsx src/cli/main.ts"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "fast-xml-parser": "^5.12.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}
