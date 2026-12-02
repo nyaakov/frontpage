@@ -1,5 +1,4 @@
 node_modules/
-dist/
 _example/
 _site/
 *.log

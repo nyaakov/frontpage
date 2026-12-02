@@ -9,7 +9,8 @@ There is no server, database or account. You never edit a config file by hand: e
 ## Quick start
 
 ```sh
-npx github:OWNER/frontpage init my-frontpage    # TODO: OWNER once published
+npm install -g github:nyaakov/frontpage         # installs the `frontpage` command
+frontpage init my-frontpage
 cd my-frontpage
 
 frontpage follow theverge.com                    # any website; its feed is found automatically
@@ -96,6 +97,8 @@ npm run dev -- help     # run the CLI from source
 npm run typecheck
 npm run build           # compile to dist/
 ```
+
+`dist/` is committed so that `npm install -g github:...` works without a build step on the user's machine. Run `npm run build` and commit `dist/` along with any change to `src/`.
 
 | Folder | Contents |
 |---|---|
