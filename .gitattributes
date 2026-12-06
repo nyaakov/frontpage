@@ -1,0 +1,2 @@
+# Keep LF line endings everywhere, including Windows checkouts (overrides core.autocrlf).
+* text=auto eol=lf

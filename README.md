@@ -29,7 +29,7 @@ After that, run `frontpage publish` whenever you change your picks. The site reb
 
 ## Posting from your site
 
-You don't need the command line to post. Open your site's inbox page (`inbox.html`), click **Curator sign-in** at the bottom, and enter:
+You don't need the command line to post. On any page of your site, click **Curator sign-in** at the bottom and enter:
 
 - **Site repo**: your site's repo as `owner/name` (filled in automatically on GitHub Pages).
 - **Token**: [create a fine-grained token](https://github.com/settings/personal-access-tokens/new) with **Repository access → Only select repositories →** your site's repo, and **Permissions → Contents → Read and write**.
@@ -73,8 +73,11 @@ Posts made this way are merged in the next time you run `frontpage publish`, so 
 | `index.html` | **Your front page**: your posts, newest first, each with your take above a preview card of the page |
 | `inbox.html` | **The firehose**: everything from your sources, newest first |
 | `feed.xml` | Your picks as RSS. Anyone can follow your front page in any RSS reader. |
+| `post.html` | **New post**: post any link once signed in; also where the bookmarklet, Android share menu and iOS Shortcuts open |
 | `follows.opml` | Your sources, so others can discover what you read |
-| `inbox.json`, `picks.json` | Data for the browser extension |
+| `inbox.json`, `picks.json` | Data the site's posting controls read |
+| `manifest.webmanifest`, `icon*` | Let the site be installed as an app (and, on Android, appear in the Share menu) |
+| `app/` | The in-browser posting code. It does nothing for visitors who aren't signed in. |
 
 **Following another curator.** Run `frontpage follow` with their site's address. Their picks appear in your inbox with their comments attached.
 
