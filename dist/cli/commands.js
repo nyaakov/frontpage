@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { aggregate } from '../builder/aggregate.js';
 import { build as buildSite } from '../builder/build.js';
-import { addFollow, addPick, APP_NAME, APP_URL, fetchPageMeta, findPick, getSiteValue, hostOf, mergeProjects, newProject, normalizeUrl, OpError, parseOpml, parseProject, PROJECT_FILE, removeFollows, removePicks, renameFollow, resolveFeed, setSiteValue, SITE_KEYS, truncate, updatePick, } from '../core/index.js';
+import { addFollow, addPick, APP_NAME, APP_URL, fetchPageMeta, findPick, getSiteValue, hostOf, mergeProjects, newProject, normalizeUrl, OpError, parseOpml, parseProject, PROJECT_FILE, removeFollows, removePicks, renameFollow, resolveFeed, setSiteValue, SITE_KEYS, archivePicks, truncate, updatePick, } from '../core/index.js';
 import { loadInboxCache, loadProject, projectFile, saveInboxCache, saveProject } from '../node/store.js';
 import { ago, ask, c, confirm, fit, interactive, str } from './ui.js';
 const USER_AGENT = `${APP_NAME} (+${APP_URL})`;
@@ -291,7 +291,8 @@ export function picks(dir) {
     }
     const width = (process.stdout.columns || 120) + 20;
     for (const p of data.picks) {
-        console.log(fit(`  ${c.cyan(p.id.padEnd(4))} ${p.comment ? c.bold(p.comment) : c.dim('(no comment)')}`, width));
+        const tag = p.archived ? c.dim('[archived] ') : '';
+        console.log(fit(`  ${c.cyan(p.id.padEnd(4))} ${tag}${p.comment ? c.bold(p.comment) : c.dim('(no comment)')}`, width));
         console.log(fit(`       ${c.dim(`${p.title ? p.title + ' — ' : ''}${hostOf(p.url)}`)}`, width));
     }
 }
@@ -320,6 +321,19 @@ export async function edit(dir, { positional, flags }) {
     saveProject(dir, data);
     console.log(`${c.green('✓')} Pick ${c.cyan(updated.id)} updated: ${c.bold(labelOf(updated))}`);
 }
+function setArchived(dir, positional, archived) {
+    if (!positional.length)
+        throw usage(`${archived ? 'archive' : 'unarchive'} <id|url>...`);
+    const { data } = loadProject(dir);
+    const changed = archivePicks(data, positional, archived);
+    saveProject(dir, data);
+    for (const p of changed)
+        console.log(`${c.green('✓')} ${archived ? 'Archived' : 'Back on the front page'}: ${labelOf(p)}`);
+    if (archived)
+        console.log(c.dim('Archived posts leave the front page and the RSS feed, and stay on archive.html.'));
+}
+export const archive = (dir, { positional }) => setArchived(dir, positional, true);
+export const unarchive = (dir, { positional }) => setArchived(dir, positional, false);
 export async function unpick(dir, { positional, flags }) {
     const { data } = loadProject(dir);
     if (flags.all) {

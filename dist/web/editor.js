@@ -1,4 +1,5 @@
-// Posting from the published site. Loaded on every page; does nothing for visitors.
+// Interactive parts of the published site, loaded on every page. Everyone gets search and the
+// inbox source filter; posting controls appear only once the curator signs in.
 //
 // The curator signs in once with a GitHub fine-grained token limited to their site's repo.
 // Every change reads frontpage.json through the GitHub API, applies the same edit the CLI
@@ -7,10 +8,10 @@
 //   inbox.html  Quote button on every story, and "new since your last visit" markers
 //   index.html  Edit and Delete on every post
 //   post.html   Composer for the bookmarklet, the Android share sheet and iOS Shortcuts
-import { addPick, removePicks, updatePick } from '../core/ops.js';
+import { addPick, archivePicks, removePicks, updatePick } from '../core/ops.js';
 import { parseProject, PROJECT_FILE, serializeProject } from '../core/project.js';
 import { hostOf, safeUrl, truncate } from '../core/text.js';
-const KEYS = { token: 'fp.token', repo: 'fp.repo', lastVisit: 'fp.lastVisit' };
+const KEYS = { token: 'fp.token', repo: 'fp.repo', login: 'fp.login', lastVisit: 'fp.lastVisit' };
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new';
 const REBUILD_NOTE = 'Your front page updates in a minute or two.';
 // localStorage can be unavailable (private windows, blocked storage); pages still render.
@@ -139,6 +140,21 @@ async function publishedPicks() {
 // ---------------------------------------------------------------------------
 // Sign in
 // ---------------------------------------------------------------------------
+/** The token owner's GitHub username, for the signed-in badge. Falls back to the repo owner. */
+async function accountName() {
+    try {
+        const res = await fetch('https://api.github.com/user', {
+            cache: 'no-store',
+            headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${store.get(KEYS.token)}` },
+        });
+        if (res.ok)
+            return (await res.json()).login ?? '';
+    }
+    catch {
+        /* fall through */
+    }
+    return repo().split('/')[0];
+}
 function signIn(onDone) {
     const repoInput = el('input', { type: 'text', value: repo(), placeholder: 'you/your-site', autocomplete: 'off', spellcheck: 'false' });
     const tokenInput = el('input', { type: 'password', placeholder: 'github_pat_…', autocomplete: 'off' });
@@ -151,6 +167,7 @@ function signIn(onDone) {
     cancel.addEventListener('click', close);
     out.addEventListener('click', () => {
         store.set(KEYS.token, '');
+        store.set(KEYS.login, '');
         close();
         onDone();
         toast('Signed out');
@@ -169,8 +186,10 @@ function signIn(onDone) {
         error.textContent = '';
         try {
             const info = await gh('');
-            if (!info.permissions?.push)
+            // Some token types leave out `permissions`; then a failed write reports the problem instead.
+            if (info.permissions && !info.permissions.push)
                 throw new GitHubError(`The token can't write to ${r}. It needs Contents: Read and write.`, 403);
+            store.set(KEYS.login, await accountName());
             close();
             onDone();
             toast('Signed in');
@@ -189,32 +208,59 @@ function signIn(onDone) {
 function card(d) {
     const img = d.image ? el('img', { src: d.image, alt: '', referrerpolicy: 'no-referrer' }) : null;
     img?.addEventListener('error', () => img.remove());
-    return el('div', { class: `card${d.image ? '' : ' plain'}` }, img, el('span', { class: 'card-body' }, el('span', { class: 'domain' }, d.url ? hostOf(d.url) : 'No link yet'), el('span', { class: 'card-title' }, d.title || d.url || 'Paste a link above'), d.description ? el('span', { class: 'desc' }, d.description) : null));
+    return el('div', { class: `card${d.image ? '' : ' plain'}` }, img, el('span', { class: 'card-body' }, el('span', { class: 'domain' }, hostOf(d.url)), el('span', { class: 'card-title' }, d.title || d.url), d.description ? el('span', { class: 'desc' }, d.description) : null));
 }
 /**
- * The posting form. With `editableLink`, the link can be typed in (the post page opened
- * without one). Calls `onPosted` after a successful commit.
+ * The posting form: your take, then the link's preview card, then Post. With `editableLink`
+ * (the post page), the link can be pasted or changed. Calls `onPosted` after a successful commit.
  */
 function composer(d, opts) {
-    const take = el('textarea', { rows: '4', placeholder: 'Your take (optional)' });
+    const take = el('textarea', { class: 'take-input', rows: '3', placeholder: 'What\'s your take?', 'aria-label': 'Your take' });
     take.value = d.take ?? '';
-    const link = opts.editableLink ? el('input', { type: 'url', placeholder: 'https://…', value: d.url, 'aria-label': 'Link' }) : null;
-    let preview = card(d);
     const error = el('p', { class: 'fp-error' });
     const post = el('button', { type: 'submit', class: 'fp-primary' }, 'Post');
     const cancel = opts.onCancel ? el('button', { type: 'button' }, 'Cancel') : null;
-    const form = el('form', {}, take, link, preview, error, el('div', { class: 'fp-actions' }, cancel, post));
-    link?.addEventListener('input', () => {
-        const url = safeUrl(link.value.trim());
-        // A different link than the one we have a preview for: show just the address.
-        const next = card(url === d.url ? d : { url });
-        preview.replaceWith(next);
-        preview = next;
+    // The link: a preview card when we have one; on the post page, a field to paste one instead.
+    const linkInput = opts.editableLink
+        ? el('input', { class: 'link-input', type: 'url', placeholder: 'Paste a link', value: d.url, 'aria-label': 'Link', autocomplete: 'off' })
+        : null;
+    const linkArea = el('div', { class: 'card-wrap' });
+    const showCard = (draft) => {
+        const change = opts.editableLink ? el('button', { type: 'button', class: 'linkbutton' }, 'Change link') : null;
+        change?.addEventListener('click', () => showInput());
+        linkArea.replaceChildren(card(draft), ...(change ? [change] : []));
+    };
+    const showInput = () => {
+        linkArea.replaceChildren(linkInput);
+        linkInput.focus();
+        linkInput.select();
+    };
+    const acceptLink = () => {
+        const url = safeUrl(linkInput.value.trim());
+        // Same link we arrived with: keep its full preview. A new one: the build fills in its preview.
+        if (url)
+            showCard(url === d.url ? d : { url });
+        return !!url;
+    };
+    linkInput?.addEventListener('change', acceptLink);
+    linkInput?.addEventListener('paste', () => setTimeout(() => acceptLink() && take.focus()));
+    linkInput?.addEventListener('keydown', (e) => {
+        // Enter confirms the link; it shouldn't post before you've written your take.
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            if (acceptLink())
+                take.focus();
+        }
     });
+    if (d.url)
+        showCard(d);
+    else if (linkInput)
+        linkArea.append(linkInput);
+    const form = el('form', { class: 'composer' }, take, linkArea, el('div', { class: 'composer-foot' }, error, el('div', { class: 'buttons' }, cancel, post)));
     cancel?.addEventListener('click', () => opts.onCancel?.());
     form.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const url = link ? safeUrl(link.value.trim()) : d.url;
+        const url = linkInput ? safeUrl(linkInput.value.trim()) : d.url;
         if (!url)
             return void (error.textContent = 'Enter the link to post.');
         const same = url === d.url;
@@ -242,7 +288,7 @@ function composer(d, opts) {
             post.textContent = 'Post';
         }
     });
-    queueMicrotask(() => (link && !link.value ? link : take).focus());
+    queueMicrotask(() => (linkInput?.isConnected && !linkInput.value ? linkInput : take).focus());
     return form;
 }
 // ---------------------------------------------------------------------------
@@ -353,7 +399,22 @@ async function deletePost(pick, article) {
         toast(errText(err), true);
     }
 }
-async function setUpFront() {
+/** Archives a post (front page) or brings it back (archive page). Either way it leaves this page. */
+async function setArchived(pick, article, archived) {
+    try {
+        await editProject((data) => {
+            archivePicks(data, [pick.id], archived);
+            return `${archived ? 'Archive' : 'Unarchive'} post: ${truncate(pick.title || pick.url, 60)}`;
+        });
+        article.remove();
+        toast(archived ? `Archived: off the front page and RSS, still in the archive. ${REBUILD_NOTE}` : `Back on the front page. ${REBUILD_NOTE}`);
+    }
+    catch (err) {
+        toast(errText(err), true);
+    }
+}
+/** Edit, Archive/Unarchive and Delete on each post (front page and archive). */
+async function setUpPostTools(onArchivePage) {
     document.querySelectorAll('.fp-tools').forEach((t) => t.remove());
     if (!signedIn())
         return;
@@ -363,10 +424,12 @@ async function setUpFront() {
         if (!pick)
             continue;
         const edit = el('button', { type: 'button' }, 'Edit');
+        const archive = el('button', { type: 'button' }, onArchivePage ? 'Unarchive' : 'Archive');
         const del = el('button', { type: 'button' }, 'Delete');
         edit.addEventListener('click', () => editDialog(pick, article));
+        archive.addEventListener('click', () => void setArchived(pick, article, !onArchivePage));
         del.addEventListener('click', () => void deletePost(pick, article));
-        article.append(el('span', { class: 'fp-tools' }, edit, del));
+        article.append(el('span', { class: 'fp-tools' }, edit, archive, del));
     }
 }
 // ---------------------------------------------------------------------------
@@ -391,9 +454,10 @@ function setUpPost() {
         return;
     root.replaceChildren();
     if (!signedIn()) {
-        const button = el('button', { type: 'button', class: 'fp-primary' }, 'Curator sign-in');
-        button.addEventListener('click', () => signIn(setUpPost));
-        root.append(el('p', {}, 'Sign in to post to this site.'), el('div', {}, button));
+        const button = el('button', { type: 'button', class: 'fp-primary' }, 'Sign in');
+        // Same as the nav's sign-in link, so the nav badge updates too.
+        button.addEventListener('click', () => document.getElementById('fp-signin')?.click());
+        root.append(el('div', { class: 'composer' }, el('p', {}, 'Only the curator can post here. Sign in with your GitHub token to continue.'), el('div', { class: 'composer-foot' }, el('div', { class: 'buttons' }, button))));
         return;
     }
     // Share targets put the link in `url`, or only somewhere inside `text` (common on Android).
@@ -413,12 +477,76 @@ function setUpPost() {
     root.append(composer(draft, {
         editableLink: true,
         onPosted: () => {
-            root.replaceChildren(el('p', { class: 'fp-done' }, `Posted. ${REBUILD_NOTE}`), el('p', {}, el('a', { href: './' }, 'Go to your front page')));
+            root.replaceChildren(el('div', { class: 'composer fp-done' }, el('p', { class: 'big' }, 'Posted'), el('p', {}, REBUILD_NOTE), el('p', {}, el('a', { href: './' }, 'Go to your front page'), ' · ', el('a', { href: 'post.html' }, 'Post another'))));
             // Opened by the bookmarklet: close the popup and go back to reading.
             if (window.opener)
                 setTimeout(() => window.close(), 1500);
         },
     }));
+}
+// ---------------------------------------------------------------------------
+// Search and source filter (front page and inbox; for everyone, not just the curator)
+// ---------------------------------------------------------------------------
+function setUpFilters(rowSelector, noun) {
+    const bar = document.getElementById('fp-filters');
+    const q = document.getElementById('fp-q');
+    const source = document.getElementById('fp-source');
+    const count = document.getElementById('fp-count');
+    if (!bar || !q)
+        return;
+    bar.hidden = false;
+    // Start from the URL, so a filtered view can be bookmarked or shared.
+    const params = new URLSearchParams(location.search);
+    q.value = params.get('q') ?? '';
+    if (source)
+        source.value = params.get('source') ?? '';
+    if (source && source.selectedIndex < 0)
+        source.value = '';
+    const apply = () => {
+        const terms = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+        const src = source?.value ?? '';
+        let shown = 0;
+        let total = 0;
+        for (const row of document.querySelectorAll(rowSelector)) {
+            total++;
+            const text = row.textContent?.toLowerCase() ?? '';
+            const match = (!src || row.dataset.source === src) && terms.every((t) => text.includes(t));
+            row.classList.toggle('is-filtered', !match);
+            if (match)
+                shown++;
+        }
+        // Hide month headings (archive) with nothing left under them.
+        for (const group of document.querySelectorAll('[data-group]')) {
+            group.classList.toggle('is-filtered', !group.querySelector(`${rowSelector}:not(.is-filtered)`));
+        }
+        const filtering = terms.length > 0 || !!src;
+        if (count) {
+            count.hidden = !filtering;
+            count.textContent = shown ? `${shown} of ${total} ${noun}` : `No ${noun} match`;
+        }
+        const url = new URL(location.href);
+        for (const [k, v] of [['q', q.value.trim()], ['source', src]]) {
+            if (v)
+                url.searchParams.set(k, v);
+            else
+                url.searchParams.delete(k);
+        }
+        history.replaceState(null, '', url);
+    };
+    q.addEventListener('input', apply);
+    source?.addEventListener('change', apply);
+    // The inbox's source names filter by that source when clicked.
+    if (source) {
+        for (const label of document.querySelectorAll('.river .src')) {
+            label.classList.add('src-link');
+            label.addEventListener('click', () => {
+                source.value = label.closest('li')?.dataset.source ?? '';
+                apply();
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            });
+        }
+    }
+    apply();
 }
 // ---------------------------------------------------------------------------
 // Start
@@ -437,6 +565,10 @@ function autoRefresh() {
 async function main() {
     autoRefresh();
     const kind = document.body.className;
+    if (kind === 'front' || kind === 'archive')
+        setUpFilters('article.post', 'posts');
+    if (kind === 'inbox')
+        setUpFilters('.river li[data-i]', 'stories');
     let items = [];
     if (kind === 'inbox') {
         try {
@@ -449,15 +581,25 @@ async function main() {
     }
     const link = document.getElementById('fp-signin');
     const refresh = () => {
-        if (link)
-            link.textContent = signedIn() ? 'Posting settings' : 'Curator sign-in';
-        document.querySelector('.fp-newpost')?.remove();
-        if (signedIn() && kind !== 'compose')
-            document.body.append(el('a', { href: 'post.html', class: 'fp-newpost bookmarklet' }, 'New post'));
+        if (link) {
+            // Signed in: a badge with a green dot and the account name. Clicking it opens settings / sign out.
+            const on = signedIn();
+            link.textContent = on ? store.get(KEYS.login) || 'Signed in' : 'Curator sign-in';
+            link.classList.toggle('on', on);
+            link.title = on ? `Signed in to post to ${repo()}. Click for settings or to sign out.` : '';
+            // Signed in before the badge existed: look the name up once.
+            if (on && !store.get(KEYS.login)) {
+                void accountName().then((name) => {
+                    store.set(KEYS.login, name);
+                    if (name && signedIn())
+                        link.textContent = name;
+                });
+            }
+        }
         if (kind === 'inbox')
             void setUpInbox(items);
-        else if (kind === 'front')
-            void setUpFront();
+        else if (kind === 'front' || kind === 'archive')
+            void setUpPostTools(kind === 'archive');
         else if (kind === 'compose')
             setUpPost();
     };

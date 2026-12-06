@@ -97,6 +97,18 @@ export function updatePick(data, ref, patch) {
     data.picks[i] = clean(pick);
     return data.picks[i];
 }
+/**
+ * Archives posts (or brings them back with `archived: false`). Archived posts leave the front
+ * page and the RSS feed but stay on the site's archive page.
+ */
+export function archivePicks(data, refs, archived, now = new Date()) {
+    const indexes = [...new Set(refs.map((r) => findPick(data, r)))];
+    return indexes.map((i) => {
+        const p = { ...data.picks[i], archived: archived ? (data.picks[i].archived ?? now.toISOString()) : undefined };
+        data.picks[i] = clean(p);
+        return data.picks[i];
+    });
+}
 /** Removes several picks, resolving all references before removing any. */
 export function removePicks(data, refs) {
     const indexes = [...new Set(refs.map((r) => findPick(data, r)))].sort((a, b) => b - a);

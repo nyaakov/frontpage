@@ -6,7 +6,7 @@ import { APP_NAME, APP_URL, fetchPageMeta } from '../core/index.js';
 import { loadProject, saveInboxCache } from '../node/store.js';
 import { aggregate } from './aggregate.js';
 import { deflateSync } from 'node:zlib';
-import { renderFront, renderIconSvg, renderInbox, renderManifest, renderOpml, renderPicksFeed, renderPost, STYLES, } from './render.js';
+import { renderArchive, renderFront, renderIconSvg, renderInbox, renderManifest, renderOpml, renderPicksFeed, renderPost, STYLES, } from './render.js';
 const USER_AGENT = `${APP_NAME} (+${APP_URL})`;
 /** Compiled code root (dist/). The browser editor and the core modules it imports live here. */
 const DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -24,6 +24,7 @@ export async function build(opts) {
     const files = {
         'index.html': renderFront(site, shown, inbox.generated, pub),
         'inbox.html': renderInbox(site, inbox, pub),
+        'archive.html': renderArchive(site, shown, inbox.generated, pub),
         'post.html': renderPost(site, pub),
         'manifest.webmanifest': renderManifest(site),
         'icon.svg': renderIconSvg(site),

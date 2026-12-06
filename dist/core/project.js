@@ -94,6 +94,7 @@ export function validateProject(raw) {
             title: opt(str(p.title)),
             description: opt(str(p.description)),
             image: opt(safeUrl(str(p.image))),
+            archived: opt(str(p.archived)),
             source: opt(str(p.source)),
             sourceUrl: opt(safeUrl(str(p.sourceUrl))),
             added: opt(str(p.added)),

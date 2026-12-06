@@ -27,7 +27,10 @@ ${c.bold('Curating')}
   picks                           Show your posts, newest first, with each one's id
   edit <id|url>                   Change a post (asks, or use --comment, --title,
                                     --description, --image; "" clears a field)
-  unpick <id|url>... | --all      Take posts off the front page
+  archive <id|url>...             Move posts to the archive: off the front page and RSS,
+                                    still on the site
+  unarchive <id|url>...           Put archived posts back on the front page
+  unpick <id|url>... | --all      Delete posts
 
 ${c.bold('Publishing')}
   build                           Fetch sources and build the static site into _site/
@@ -64,6 +67,8 @@ async function main() {
     pick: cmd.pick,
     picks: cmd.picks,
     edit: cmd.edit,
+    archive: cmd.archive,
+    unarchive: cmd.unarchive,
     unpick: cmd.unpick,
     build: cmd.build,
     preview: cmd.preview,

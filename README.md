@@ -29,7 +29,7 @@ After that, run `frontpage publish` whenever you change your picks. The site reb
 
 ## Posting from your site
 
-You don't need the command line to post. On any page of your site, click **Curator sign-in** at the bottom and enter:
+You don't need the command line to post. On any page of your site, click **Curator sign-in** at the top right and enter:
 
 - **Site repo**: your site's repo as `owner/name` (filled in automatically on GitHub Pages).
 - **Token**: [create a fine-grained token](https://github.com/settings/personal-access-tokens/new) with **Repository access → Only select repositories →** your site's repo, and **Permissions → Contents → Read and write**.
@@ -37,8 +37,8 @@ You don't need the command line to post. On any page of your site, click **Curat
 Once signed in:
 
 - **Inbox:** each story gets a **Quote** button: add your take and post. Stories new since your last visit are marked.
-- **Front page:** each post gets **Edit** and **Delete**.
-- **New post** (bottom right, or `post.html`): post any link. That page also has:
+- **Front page and archive:** each post gets **Edit**, **Archive** (or **Unarchive**) and **Delete**.
+- **Post** (in the menu at the top, `post.html`): post any link. That page also has:
   - a **bookmarklet** to drag to your bookmarks bar. On any page, click it to post that page, with its preview; any text you selected starts your take as a quote.
   - on **Android**, install the site (Chrome menu → *Add to Home screen*) and it appears in the **Share** menu of every app.
   - on **iPhone**, make a Shortcut that shows in the Share Sheet, accepts URLs and opens `https://<your site>/post.html?url=` followed by the Shortcut Input.
@@ -61,18 +61,24 @@ Posts made this way are merged in the next time you run `frontpage publish`, so 
 | `pick <#\|url>` | Post a page to the front page, newest first. It asks for your take (optional); `--comment` sets it directly. The page's title, description and image are saved for the preview card; `--title` and `--image` override them. |
 | `picks` | List your posts, newest first, with each one's id (like `kx7`). Ids never change. |
 | `edit <id\|url>` | Change a post, by asking or with `--comment`, `--title`, `--description`, `--image`. `""` clears a field. |
-| `unpick <id\|url>... \| --all` | Take posts off the front page |
+| `archive <id\|url>...` | Move posts to the archive: they leave the front page and the RSS feed but stay on the site. `unarchive` brings them back. |
+| `unpick <id\|url>... \| --all` | Delete posts |
 | `build` | Build the static site into `_site/` |
 | `preview` | Build and serve the site locally |
 | `publish` | Commit and push your site files so GitHub rebuilds the site |
+
+## Search
+
+The front page, the archive and the inbox each have a search box that filters as you type. The inbox can also be filtered by source: pick one from the menu, or click a source name on any story. The search is kept in the page address, so a filtered view can be bookmarked or shared.
 
 ## What gets published
 
 | File | What it is |
 |---|---|
-| `index.html` | **Your front page**: your posts, newest first, each with your take above a preview card of the page |
+| `index.html` | **Your front page**: your posts, newest first, each with your take above a preview card of the page. Archived posts are left out. |
+| `archive.html` | **The archive**: posts you archived, grouped by month. They're still on your site but not in the RSS feed. |
 | `inbox.html` | **The firehose**: everything from your sources, newest first |
-| `feed.xml` | Your picks as RSS. Anyone can follow your front page in any RSS reader. |
+| `feed.xml` | Your posts as RSS, minus archived ones. Anyone can follow your front page in any RSS reader. |
 | `post.html` | **New post**: post any link once signed in; also where the bookmarklet, Android share menu and iOS Shortcuts open |
 | `follows.opml` | Your sources, so others can discover what you read |
 | `inbox.json`, `picks.json` | Data the site's posting controls read |

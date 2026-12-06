@@ -32,6 +32,8 @@ export type Pick = {
   sourceUrl?: string;
   /** When it was picked (ISO 8601). */
   added?: string;
+  /** When it was archived (ISO 8601). Archived posts are off the front page and the RSS feed, but stay in the site's archive. */
+  archived?: string;
 };
 
 /** Present on items that come from another curator's published feed. */

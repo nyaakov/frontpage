@@ -7,7 +7,7 @@ import { loadProject, saveInboxCache } from '../node/store.ts';
 import { aggregate } from './aggregate.ts';
 import { deflateSync } from 'node:zlib';
 import {
-  renderFront, renderIconSvg, renderInbox, renderManifest, renderOpml, renderPicksFeed, renderPost, STYLES, type Publishing,
+  renderArchive, renderFront, renderIconSvg, renderInbox, renderManifest, renderOpml, renderPicksFeed, renderPost, STYLES, type Publishing,
 } from './render.ts';
 
 export type BuildOptions = {
@@ -37,6 +37,7 @@ export async function build(opts: BuildOptions): Promise<BuildResult> {
   const files: Record<string, string | Buffer> = {
     'index.html': renderFront(site, shown, inbox.generated, pub),
     'inbox.html': renderInbox(site, inbox, pub),
+    'archive.html': renderArchive(site, shown, inbox.generated, pub),
     'post.html': renderPost(site, pub),
     'manifest.webmanifest': renderManifest(site),
     'icon.svg': renderIconSvg(site),
