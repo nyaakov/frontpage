@@ -442,7 +442,8 @@ function syncFromGitHub(dir: string) {
 export function publish(dir: string, { flags }: Args) {
   loadProject(dir); // fail early on a missing or broken project file
   if (git(dir, ['rev-parse', '--is-inside-work-tree']).status !== 0) {
-    throw new OpError(`${dir} is not a git repository. Create a GitHub repo for your site and push this folder to it first.`);
+    if (git(dir, ['init', '--quiet', '--initial-branch=main']).status !== 0) throw new OpError(`Couldn't create a git repository in ${dir}. Is git installed?`);
+    console.log(`${c.green('✓')} Created a git repository for your site`);
   }
   // Only the files frontpage manages are committed, even if the user has other changes staged.
   const files = MANAGED_FILES.filter((f) => existsSync(path.join(dir, f)));
