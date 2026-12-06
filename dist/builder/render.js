@@ -1,6 +1,7 @@
 import { APP_NAME, APP_URL, escapeXml, h, hostOf, NS, NS_PREFIX, truncate, } from '../core/index.js';
 /** The in-browser editor (compiled from src/web/editor.ts), copied into the site by the builder. */
 export const EDITOR_SCRIPT = 'app/web/editor.js';
+/** Every page loads the editor: it does nothing for visitors, and adds posting controls once the curator signs in. */
 function page(config, opts, body) {
     return h `<!doctype html>
 <html lang="en">
@@ -8,14 +9,21 @@ function page(config, opts, body) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="generator" content="${APP_NAME}">
-${opts.refresh && config.refreshMinutes > 0 ? h `<meta http-equiv="refresh" content="${config.refreshMinutes * 60}">` : ''}
+${opts.refresh && config.refreshMinutes > 0
+        // The editor reloads the page itself, so it can wait while the curator is editing.
+        ? h `<meta name="fp-refresh" content="${config.refreshMinutes * 60}">
+<noscript><meta http-equiv="refresh" content="${config.refreshMinutes * 60}"></noscript>`
+        : ''}
 <title>${opts.title}</title>
 ${config.tagline ? h `<meta name="description" content="${config.tagline}">` : ''}
 <link rel="alternate" type="application/rss+xml" title="${config.title}" href="feed.xml">
 <link rel="blogroll" type="text/xml+opml" href="follows.opml">
 <link rel="stylesheet" href="style.css">
-${opts.head ?? ''}
-${opts.script ? h `<script type="module" src="${opts.script}"></script>` : ''}
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<meta name="fp-repo" content="${opts.publishing.repo}">
+<meta name="fp-branch" content="${opts.publishing.branch}">
+<script type="module" src="${EDITOR_SCRIPT}"></script>
 </head>
 <body class="${opts.className}">
 ${body}
@@ -30,12 +38,12 @@ const fmtUpdated = (iso) => {
 function footer(config, generated, here) {
     return h `<footer>
   <nav>
-    ${here === 'inbox' ? h `<a href="./">Front page</a>` : h `<a href="inbox.html">Inbox</a>`}
+    ${here === 'front' ? h `<a href="inbox.html">Inbox</a>` : h `<a href="./">Front page</a>`}
     · <a href="follows.opml">Sources</a>
     · <a href="feed.xml">RSS</a>
   </nav>
-  <p>Updated ${fmtUpdated(generated)}${config.author ? h ` · Edited by ${config.author}` : ''}</p>
-  <p class="made">Made with <a href="${APP_URL}">${APP_NAME}</a>${here === 'inbox' ? h ` · <a href="#" id="fp-signin">Curator sign-in</a>` : ''}</p>
+  ${generated ? h `<p>Updated ${fmtUpdated(generated)}${config.author ? h ` · Edited by ${config.author}` : ''}</p>` : ''}
+  <p class="made">Made with <a href="${APP_URL}">${APP_NAME}</a> · <a href="#" id="fp-signin">Curator sign-in</a></p>
 </footer>`;
 }
 // ---------------------------------------------------------------------------
@@ -60,8 +68,8 @@ function post(p) {
   ${p.added ? h `<a class="when" href="#${p.id}"><time datetime="${p.added}">${fmtDate(p.added)}</time></a>` : ''}
 </article>`;
 }
-export function renderFront(config, picks, generated) {
-    return page(config, { title: config.title, refresh: true, className: 'front' }, h `<main>
+export function renderFront(config, picks, generated, publishing) {
+    return page(config, { title: config.title, refresh: true, className: 'front', publishing }, h `<main>
 <header class="masthead">
   <h1><a href="./">${config.title}</a></h1>
   ${config.tagline ? h `<p>${config.tagline}</p>` : ''}
@@ -90,16 +98,10 @@ function feedStatus(f) {
   <span class="dim">${f.ok ? `${f.count} items` : `failed: ${f.error}`}</span>
 </li>`;
 }
-export function renderInbox(config, inbox, publishing = { repo: '', branch: '' }) {
+export function renderInbox(config, inbox, publishing) {
     const now = Date.parse(inbox.generated);
     const failed = inbox.feeds.filter((f) => !f.ok).length;
-    return page(config, {
-        title: `Inbox · ${config.title}`,
-        className: 'inbox',
-        head: h `<meta name="fp-repo" content="${publishing.repo}">
-<meta name="fp-branch" content="${publishing.branch}">`,
-        script: EDITOR_SCRIPT,
-    }, h `<main>
+    return page(config, { title: `Inbox · ${config.title}`, className: 'inbox', publishing }, h `<main>
 <header class="masthead small">
   <h1><a href="./">${config.title}</a></h1>
   <p>Inbox: everything from ${inbox.feeds.length} source${inbox.feeds.length === 1 ? '' : 's'}${failed ? `, ${failed} failing` : ''}.</p>
@@ -124,6 +126,49 @@ ${inbox.items.length
 </section>
 </main>
 ${footer(config, inbox.generated, 'inbox')}`);
+}
+// ---------------------------------------------------------------------------
+// Post page: the composer opened by the bookmarklet, the Android share sheet or an iOS Shortcut
+// ---------------------------------------------------------------------------
+export function renderPost(config, publishing) {
+    return page(config, { title: `New post · ${config.title}`, className: 'compose', publishing }, h `<main>
+<header class="masthead small">
+  <h1><a href="./">${config.title}</a></h1>
+  <p>New post</p>
+</header>
+<section id="fp-compose"><p class="empty">Posting needs JavaScript.</p></section>
+<section class="howto">
+  <h2>Post from anywhere</h2>
+  <p><strong>On a computer:</strong> drag this button to your bookmarks bar. On any page, click it to post that page here.</p>
+  <p><a id="fp-bookmarklet" class="bookmarklet" href="#">Post to ${config.title}</a></p>
+  <p><strong>On Android:</strong> open this site in Chrome, choose <em>Add to Home screen</em> (or <em>Install app</em>), then use <em>Share</em> in any app and pick ${config.title}.</p>
+  <p><strong>On iPhone:</strong> in the Shortcuts app, make a shortcut that appears in the Share Sheet, accepts URLs, and opens <code id="fp-shortcut-url">post.html?url=</code> followed by the Shortcut Input.</p>
+</section>
+</main>
+${footer(config, '', 'post')}`);
+}
+/** Web app manifest: lets the site be installed, and on Android puts it in the share sheet. */
+export function renderManifest(config) {
+    return JSON.stringify({
+        name: config.title,
+        short_name: truncate(config.title, 24),
+        start_url: './',
+        scope: './',
+        display: 'standalone',
+        background_color: '#f6f6f4',
+        theme_color: '#f6f6f4',
+        icons: [
+            { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
+            { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },
+            { src: 'icon.svg', sizes: 'any', type: 'image/svg+xml' },
+        ],
+        share_target: { action: 'post.html', method: 'GET', params: { title: 'title', text: 'text', url: 'url' } },
+    }, null, 2);
+}
+/** Site icon: the title's first letter on the accent color. */
+export function renderIconSvg(config) {
+    const letter = escapeXml((config.title.trim()[0] ?? 'F').toUpperCase());
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="96" fill="#1d6fd8"/><text x="256" y="256" dy=".35em" text-anchor="middle" font-family="Georgia, serif" font-size="300" font-weight="bold" fill="#fff">${letter}</text></svg>\n`;
 }
 // ---------------------------------------------------------------------------
 // Published feeds
@@ -237,6 +282,19 @@ hr.wide { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 .sources li { margin: 3px 0; }
 .sources li.failed { color: #d33; }
 .tag { font-size: 11px; border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; }
+
+/* Post page */
+#fp-compose { display: flex; flex-direction: column; gap: 12px; margin-bottom: 32px; }
+#fp-compose textarea { font: inherit; font-size: 18px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); resize: vertical; }
+#fp-compose input { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); }
+.howto { border-top: 1px solid var(--line); padding-top: 8px; font-size: 15px; }
+.howto h2 { font-size: 18px; }
+.bookmarklet { display: inline-block; padding: 6px 14px; border-radius: 999px; background: var(--accent); color: #fff; font-weight: 600; text-decoration: none; cursor: grab; }
+
+/* Front page, signed in */
+.fp-tools { display: inline-flex; gap: 6px; margin-left: 10px; vertical-align: middle; }
+.fp-tools button { padding: 2px 10px; font-size: 12px; }
+.fp-newpost { position: fixed; right: 16px; bottom: 16px; z-index: 5; box-shadow: 0 2px 10px rgb(0 0 0 / 0.2); }
 
 /* In-browser posting (inbox.html, signed in) */
 .river li { position: relative; }

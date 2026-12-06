@@ -5,7 +5,10 @@ import { fileURLToPath } from 'node:url';
 import { APP_NAME, APP_URL, fetchPageMeta, type Inbox, type Pick, type ProjectData } from '../core/index.ts';
 import { loadProject, saveInboxCache } from '../node/store.ts';
 import { aggregate } from './aggregate.ts';
-import { renderFront, renderInbox, renderOpml, renderPicksFeed, STYLES, type Publishing } from './render.ts';
+import { deflateSync } from 'node:zlib';
+import {
+  renderFront, renderIconSvg, renderInbox, renderManifest, renderOpml, renderPicksFeed, renderPost, STYLES, type Publishing,
+} from './render.ts';
 
 export type BuildOptions = {
   dir: string;
@@ -29,10 +32,16 @@ export async function build(opts: BuildOptions): Promise<BuildResult> {
 
   const [inbox, shown] = await Promise.all([aggregate(follows, site), withPreviews(picks)]);
   saveInboxCache(opts.dir, inbox);
+  const pub = publishing(opts.dir);
 
-  const files: Record<string, string> = {
-    'index.html': renderFront(site, shown, inbox.generated),
-    'inbox.html': renderInbox(site, inbox, publishing(opts.dir)),
+  const files: Record<string, string | Buffer> = {
+    'index.html': renderFront(site, shown, inbox.generated, pub),
+    'inbox.html': renderInbox(site, inbox, pub),
+    'post.html': renderPost(site, pub),
+    'manifest.webmanifest': renderManifest(site),
+    'icon.svg': renderIconSvg(site),
+    'icon-192.png': solidPng(192, ACCENT),
+    'icon-512.png': solidPng(512, ACCENT),
     'inbox.json': JSON.stringify(inbox),
     'picks.json': JSON.stringify({ generated: inbox.generated, picks }),
     'feed.xml': renderPicksFeed(site, shown, inbox.generated, baseUrl),
@@ -77,6 +86,43 @@ async function withPreviews(picks: Pick[]): Promise<Pick[]> {
   };
   await Promise.all(Array.from({ length: Math.min(4, needs.length) }, worker));
   return picks.map((p) => (found.has(p.id) ? { ...p, ...found.get(p.id) } : p));
+}
+
+const ACCENT: [number, number, number] = [0x1d, 0x6f, 0xd8];
+
+/** A square PNG in one color. Android requires PNG icons to install the site as an app. */
+function solidPng(size: number, [r, g, b]: [number, number, number]): Buffer {
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (buf: Buffer) => {
+    let c = 0xffffffff;
+    for (const byte of buf) c = crcTable[(c ^ byte) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc(body), body.length + 4);
+    return out;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(size, 0);
+  header.writeUInt32BE(size, 4);
+  header.set([8, 2, 0, 0, 0], 8); // 8-bit RGB
+  const row = Buffer.alloc(1 + size * 3);
+  for (let x = 0; x < size; x++) row.set([r, g, b], 1 + x * 3);
+  const pixels = Buffer.concat(Array.from({ length: size }, () => row));
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(pixels)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
 }
 
 /** The GitHub repo and branch the site is published from: set by GitHub Actions, or read from git locally. */

@@ -1,15 +1,19 @@
-// Posting from the published site. Runs in the browser on inbox.html.
+// Posting from the published site. Loaded on every page; does nothing for visitors.
 //
 // The curator signs in once with a GitHub fine-grained token limited to their site's repo.
-// Posting reads frontpage.json through the GitHub API, applies the same edit the CLI would
-// (core/ops.ts), and commits it back; the push triggers the site's rebuild. Visitors without
-// a token see a plain inbox: no buttons, nothing to click.
-import { addPick } from '../core/ops.js';
+// Every change reads frontpage.json through the GitHub API, applies the same edit the CLI
+// would (core/ops.ts), and commits it back; the push triggers the site's rebuild.
+//
+//   inbox.html  Quote button on every story, and "new since your last visit" markers
+//   index.html  Edit and Delete on every post
+//   post.html   Composer for the bookmarklet, the Android share sheet and iOS Shortcuts
+import { addPick, removePicks, updatePick } from '../core/ops.js';
 import { parseProject, PROJECT_FILE, serializeProject } from '../core/project.js';
-import { hostOf, truncate } from '../core/text.js';
+import { hostOf, safeUrl, truncate } from '../core/text.js';
 const KEYS = { token: 'fp.token', repo: 'fp.repo', lastVisit: 'fp.lastVisit' };
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new';
-// localStorage can be unavailable (private windows, blocked storage); everything still renders.
+const REBUILD_NOTE = 'Your front page updates in a minute or two.';
+// localStorage can be unavailable (private windows, blocked storage); pages still render.
 const store = {
     get: (k) => {
         try {
@@ -35,6 +39,7 @@ const metaContent = (name) => document.querySelector(`meta[name="${name}"]`)?.co
 const repo = () => store.get(KEYS.repo) || metaContent('fp-repo');
 const branch = metaContent('fp-branch');
 const signedIn = () => !!store.get(KEYS.token) && !!repo();
+const errText = (err) => (err instanceof Error ? err.message : String(err));
 /** Builds an element. Text is always set as text, never parsed as HTML. */
 function el(tag, props = {}, ...children) {
     const node = document.createElement(tag);
@@ -50,6 +55,16 @@ function toast(message, isError = false) {
     const t = el('div', { class: `fp-toast${isError ? ' error' : ''}`, role: 'status' }, message);
     document.body.append(t);
     setTimeout(() => t.remove(), isError ? 8000 : 4000);
+}
+/** Opens `content` in a modal dialog; returns a function that closes it. */
+function modal(...content) {
+    const dialog = el('dialog', { class: 'fp-dialog' }, ...content);
+    document.body.append(dialog);
+    dialog.showModal();
+    return () => {
+        dialog.close();
+        dialog.remove();
+    };
 }
 // ---------------------------------------------------------------------------
 // GitHub
@@ -74,7 +89,7 @@ async function gh(path, init = {}) {
     });
     if (!res.ok) {
         const body = (await res.json().catch(() => ({})));
-        const hint = res.status === 401 ? 'The token is invalid or expired. Sign in again.'
+        const hint = res.status === 401 ? 'The token is invalid or expired. Sign in again (link at the bottom of the page).'
             : res.status === 403 || res.status === 404 ? `The token can't write to ${repo()}. It needs Contents: Read and write on that repo.`
                 : body.message ?? res.statusText;
         throw new GitHubError(hint, res.status);
@@ -112,21 +127,27 @@ async function editProject(change) {
         }
     }
 }
+/** Posts as the site currently has them (as of the last build). */
+async function publishedPicks() {
+    try {
+        return (await (await fetch('picks.json', { cache: 'no-store' })).json()).picks;
+    }
+    catch {
+        return [];
+    }
+}
 // ---------------------------------------------------------------------------
 // Sign in
 // ---------------------------------------------------------------------------
-function signInDialog(onDone) {
-    const repoInput = el('input', { type: 'text', value: repo(), placeholder: 'you/your-site', required: '', autocomplete: 'off', spellcheck: 'false' });
-    const tokenInput = el('input', { type: 'password', placeholder: 'github_pat_…', required: '', autocomplete: 'off' });
+function signIn(onDone) {
+    const repoInput = el('input', { type: 'text', value: repo(), placeholder: 'you/your-site', autocomplete: 'off', spellcheck: 'false' });
+    const tokenInput = el('input', { type: 'password', placeholder: 'github_pat_…', autocomplete: 'off' });
     const error = el('p', { class: 'fp-error' });
     const save = el('button', { type: 'submit', class: 'fp-primary' }, 'Sign in');
     const out = el('button', { type: 'button' }, 'Sign out');
     const cancel = el('button', { type: 'button' }, 'Cancel');
-    const dialog = el('dialog', { class: 'fp-dialog' }, el('form', { method: 'dialog' }, el('h2', {}, 'Post from this page'), el('p', {}, 'Sign in with a GitHub token so you can post from your inbox. ', el('a', { href: TOKEN_URL, target: '_blank', rel: 'noopener' }, 'Create a fine-grained token'), ' with Repository access → Only select repositories → this site\'s repo, and Permissions → Contents → Read and write.'), el('label', {}, 'Site repo', repoInput), el('label', {}, 'Token', tokenInput), el('p', { class: 'fp-note' }, 'The token is kept in this browser only. Anyone using this browser profile can post as you.'), error, el('div', { class: 'fp-actions' }, store.get(KEYS.token) ? out : null, cancel, save)));
-    const close = () => {
-        dialog.close();
-        dialog.remove();
-    };
+    const form = el('form', {}, el('h2', {}, 'Curator sign-in'), el('p', {}, 'Sign in with a GitHub token to post, edit and delete from this site. ', el('a', { href: TOKEN_URL, target: '_blank', rel: 'noopener' }, 'Create a fine-grained token'), ' with Repository access → Only select repositories → this site\'s repo, and Permissions → Contents → Read and write.'), el('label', {}, 'Site repo', repoInput), el('label', {}, 'Token', tokenInput), el('p', { class: 'fp-note' }, 'The token is kept in this browser only. Anyone using this browser profile can post as you.'), error, el('div', { class: 'fp-actions' }, store.get(KEYS.token) ? out : null, cancel, save));
+    const close = modal(form);
     cancel.addEventListener('click', close);
     out.addEventListener('click', () => {
         store.set(KEYS.token, '');
@@ -134,11 +155,13 @@ function signInDialog(onDone) {
         onDone();
         toast('Signed out');
     });
-    dialog.querySelector('form').addEventListener('submit', async (e) => {
+    form.addEventListener('submit', async (e) => {
         e.preventDefault();
         const r = repoInput.value.trim().replace(/^https:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/\/$/, '');
         if (!/^[\w.-]+\/[\w.-]+$/.test(r))
             return void (error.textContent = 'Enter the repo as owner/name.');
+        if (!tokenInput.value.trim())
+            return void (error.textContent = 'Paste your token.');
         const previous = { token: store.get(KEYS.token), repo: store.get(KEYS.repo) };
         store.set(KEYS.repo, r === metaContent('fp-repo') ? '' : r);
         store.set(KEYS.token, tokenInput.value.trim());
@@ -150,76 +173,80 @@ function signInDialog(onDone) {
                 throw new GitHubError(`The token can't write to ${r}. It needs Contents: Read and write.`, 403);
             close();
             onDone();
-            toast('Signed in. Quote buttons are on every story.');
+            toast('Signed in');
         }
         catch (err) {
             store.set(KEYS.token, previous.token);
             store.set(KEYS.repo, previous.repo);
-            error.textContent = err instanceof Error ? err.message : String(err);
+            error.textContent = errText(err);
         }
         finally {
             save.disabled = false;
         }
     });
-    document.body.append(dialog);
-    dialog.showModal();
     (repoInput.value ? tokenInput : repoInput).focus();
 }
-// ---------------------------------------------------------------------------
-// Quote
-// ---------------------------------------------------------------------------
-function quoteDialog(it, button) {
-    const title = it.curator?.originalTitle || it.title || it.link;
-    const description = it.curator ? '' : truncate(it.summary, 300);
+function card(d) {
+    const img = d.image ? el('img', { src: d.image, alt: '', referrerpolicy: 'no-referrer' }) : null;
+    img?.addEventListener('error', () => img.remove());
+    return el('div', { class: `card${d.image ? '' : ' plain'}` }, img, el('span', { class: 'card-body' }, el('span', { class: 'domain' }, d.url ? hostOf(d.url) : 'No link yet'), el('span', { class: 'card-title' }, d.title || d.url || 'Paste a link above'), d.description ? el('span', { class: 'desc' }, d.description) : null));
+}
+/**
+ * The posting form. With `editableLink`, the link can be typed in (the post page opened
+ * without one). Calls `onPosted` after a successful commit.
+ */
+function composer(d, opts) {
     const take = el('textarea', { rows: '4', placeholder: 'Your take (optional)' });
+    take.value = d.take ?? '';
+    const link = opts.editableLink ? el('input', { type: 'url', placeholder: 'https://…', value: d.url, 'aria-label': 'Link' }) : null;
+    let preview = card(d);
     const error = el('p', { class: 'fp-error' });
     const post = el('button', { type: 'submit', class: 'fp-primary' }, 'Post');
-    const cancel = el('button', { type: 'button' }, 'Cancel');
-    const dialog = el('dialog', { class: 'fp-dialog' }, el('form', { method: 'dialog' }, take, el('div', { class: `card${it.image ? '' : ' plain'}` }, it.image ? el('img', { src: it.image, alt: '', referrerpolicy: 'no-referrer' }) : null, el('span', { class: 'card-body' }, el('span', { class: 'domain' }, hostOf(it.link)), el('span', { class: 'card-title' }, title), description ? el('span', { class: 'desc' }, description) : null)), error, el('div', { class: 'fp-actions' }, cancel, post)));
-    dialog.querySelector('img')?.addEventListener('error', (e) => e.target.remove());
-    const close = () => {
-        dialog.close();
-        dialog.remove();
-    };
-    cancel.addEventListener('click', close);
-    dialog.querySelector('form').addEventListener('submit', async (e) => {
+    const cancel = opts.onCancel ? el('button', { type: 'button' }, 'Cancel') : null;
+    const form = el('form', {}, take, link, preview, error, el('div', { class: 'fp-actions' }, cancel, post));
+    link?.addEventListener('input', () => {
+        const url = safeUrl(link.value.trim());
+        // A different link than the one we have a preview for: show just the address.
+        const next = card(url === d.url ? d : { url });
+        preview.replaceWith(next);
+        preview = next;
+    });
+    cancel?.addEventListener('click', () => opts.onCancel?.());
+    form.addEventListener('submit', async (e) => {
         e.preventDefault();
+        const url = link ? safeUrl(link.value.trim()) : d.url;
+        if (!url)
+            return void (error.textContent = 'Enter the link to post.');
+        const same = url === d.url;
         post.disabled = true;
         post.textContent = 'Posting…';
         error.textContent = '';
         try {
             await editProject((data) => {
                 addPick(data, {
-                    url: it.link,
+                    url,
                     comment: take.value.trim() || undefined,
-                    title: title || undefined,
-                    description: description || undefined,
-                    image: it.image,
-                    source: it.feedTitle,
-                    sourceUrl: it.feedUrl,
+                    title: (same && d.title) || undefined,
+                    description: (same && d.description) || undefined,
+                    image: (same && d.image) || undefined,
+                    source: d.source,
+                    sourceUrl: d.sourceUrl,
                 });
-                return `Post: ${truncate(title, 60)}`;
+                return `Post: ${truncate((same && d.title) || url, 60)}`;
             });
-            close();
-            markPosted(button);
-            toast('Posted. Your front page updates in a minute or two.');
+            opts.onPosted();
         }
         catch (err) {
-            error.textContent = err instanceof Error ? err.message : String(err);
+            error.textContent = errText(err);
             post.disabled = false;
             post.textContent = 'Post';
         }
     });
-    document.body.append(dialog);
-    dialog.showModal();
-    take.focus();
-}
-function markPosted(button) {
-    button.textContent = 'Posted';
-    button.disabled = true;
+    queueMicrotask(() => (link && !link.value ? link : take).focus());
+    return form;
 }
 // ---------------------------------------------------------------------------
-// Page setup
+// inbox.html
 // ---------------------------------------------------------------------------
 /** Highlights stories published since the last visit and says how many there are. */
 function markNew(items) {
@@ -238,19 +265,15 @@ function markNew(items) {
     if (count)
         document.querySelector('.river')?.before(el('p', { class: 'fp-new' }, `${count} new since your last visit`));
 }
-async function addQuoteButtons(items) {
+function markPosted(button) {
+    button.textContent = 'Posted';
+    button.disabled = true;
+}
+async function setUpInbox(items) {
     document.querySelectorAll('.fp-quote').forEach((b) => b.remove());
     if (!signedIn())
         return;
-    const posted = new Set();
-    try {
-        const res = await fetch('picks.json', { cache: 'no-store' });
-        for (const p of (await res.json()).picks)
-            posted.add(p.url);
-    }
-    catch {
-        /* buttons still work; a duplicate post is refused by addPick */
-    }
+    const posted = new Set((await publishedPicks()).map((p) => p.url));
     for (const li of document.querySelectorAll('.river li[data-i]')) {
         const it = items[Number(li.dataset.i)];
         if (!it?.link)
@@ -258,28 +281,189 @@ async function addQuoteButtons(items) {
         const button = el('button', { type: 'button', class: 'fp-quote' }, 'Quote');
         if (posted.has(it.link))
             markPosted(button);
-        button.addEventListener('click', () => quoteDialog(it, button));
+        button.addEventListener('click', () => {
+            const close = modal(composer({
+                url: it.link,
+                title: it.curator?.originalTitle || it.title || undefined,
+                description: it.curator ? undefined : truncate(it.summary, 300) || undefined,
+                image: it.image,
+                source: it.feedTitle,
+                sourceUrl: it.feedUrl,
+            }, {
+                onCancel: () => close(),
+                onPosted: () => {
+                    close();
+                    markPosted(button);
+                    toast(`Posted. ${REBUILD_NOTE}`);
+                },
+            }));
+        });
         li.append(button);
     }
 }
-async function main() {
-    let items = [];
+// ---------------------------------------------------------------------------
+// index.html: edit and delete posts
+// ---------------------------------------------------------------------------
+function editDialog(pick, article) {
+    const take = el('textarea', { rows: '4', placeholder: 'Your take (optional)' });
+    take.value = pick.comment ?? '';
+    const error = el('p', { class: 'fp-error' });
+    const save = el('button', { type: 'submit', class: 'fp-primary' }, 'Save');
+    const cancel = el('button', { type: 'button' }, 'Cancel');
+    const form = el('form', {}, el('h2', {}, 'Edit post'), take, card(pick), error, el('div', { class: 'fp-actions' }, cancel, save));
+    const close = modal(form);
+    take.focus();
+    cancel.addEventListener('click', close);
+    form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        save.disabled = true;
+        error.textContent = '';
+        const comment = take.value.trim();
+        try {
+            await editProject((data) => {
+                updatePick(data, pick.id, { comment: comment || null });
+                return `Edit post: ${truncate(pick.title || pick.url, 60)}`;
+            });
+            pick.comment = comment || undefined;
+            // Show the change now; the rebuilt page will match.
+            article.querySelector('.take')?.remove();
+            if (comment)
+                article.prepend(el('p', { class: 'take' }, comment));
+            close();
+            toast(`Saved. ${REBUILD_NOTE}`);
+        }
+        catch (err) {
+            error.textContent = errText(err);
+            save.disabled = false;
+        }
+    });
+}
+async function deletePost(pick, article) {
+    if (!confirm(`Delete this post?\n\n${pick.comment || pick.title || pick.url}`))
+        return;
     try {
-        items = (await (await fetch('inbox.json', { cache: 'no-store' })).json()).items;
+        await editProject((data) => {
+            removePicks(data, [pick.id]);
+            return `Remove post: ${truncate(pick.title || pick.url, 60)}`;
+        });
+        article.remove();
+        toast(`Deleted. ${REBUILD_NOTE}`);
     }
-    catch {
-        return; // no inbox data: leave the page as it is
+    catch (err) {
+        toast(errText(err), true);
     }
-    markNew(items);
+}
+async function setUpFront() {
+    document.querySelectorAll('.fp-tools').forEach((t) => t.remove());
+    if (!signedIn())
+        return;
+    const byId = new Map((await publishedPicks()).map((p) => [p.id, p]));
+    for (const article of document.querySelectorAll('article.post[id]')) {
+        const pick = byId.get(article.id);
+        if (!pick)
+            continue;
+        const edit = el('button', { type: 'button' }, 'Edit');
+        const del = el('button', { type: 'button' }, 'Delete');
+        edit.addEventListener('click', () => editDialog(pick, article));
+        del.addEventListener('click', () => void deletePost(pick, article));
+        article.append(el('span', { class: 'fp-tools' }, edit, del));
+    }
+}
+// ---------------------------------------------------------------------------
+// post.html
+// ---------------------------------------------------------------------------
+/**
+ * Builds the bookmarklet: run on any page, it reads that page's preview data (which only code
+ * on the page itself can do) and opens this site's post page with it.
+ */
+function bookmarklet(postUrl) {
+    const code = `(()=>{const m=n=>document.querySelector('meta[property="'+n+'"],meta[name="'+n+'"]')?.content||'';const a=s=>{try{return s?new URL(s,location.href).href:''}catch{return''}};const u=new URL(${JSON.stringify(postUrl)});const p=u.searchParams;p.set('url',a(m('og:url'))||location.href);p.set('title',m('og:title')||document.title);p.set('description',m('og:description')||m('description'));p.set('image',a(m('og:image')||m('twitter:image')));const s=String(getSelection()).trim();if(s)p.set('text',s);window.open(u.href,'frontpage','width=600,height=760')})()`;
+    return `javascript:${encodeURIComponent(code)}`;
+}
+function setUpPost() {
+    const postUrl = new URL('post.html', location.href).href;
+    document.getElementById('fp-bookmarklet')?.setAttribute('href', bookmarklet(postUrl));
+    const shortcut = document.getElementById('fp-shortcut-url');
+    if (shortcut)
+        shortcut.textContent = `${postUrl}?url=`;
+    const root = document.getElementById('fp-compose');
+    if (!root)
+        return;
+    root.replaceChildren();
+    if (!signedIn()) {
+        const button = el('button', { type: 'button', class: 'fp-primary' }, 'Curator sign-in');
+        button.addEventListener('click', () => signIn(setUpPost));
+        root.append(el('p', {}, 'Sign in to post to this site.'), el('div', {}, button));
+        return;
+    }
+    // Share targets put the link in `url`, or only somewhere inside `text` (common on Android).
+    const q = new URLSearchParams(location.search);
+    const text = q.get('text') ?? '';
+    const linkInText = /https?:\/\/\S+/.exec(text)?.[0] ?? '';
+    const url = safeUrl(q.get('url') ?? '') || safeUrl(linkInText);
+    const quote = text.replace(linkInText, '').trim();
+    const draft = {
+        url,
+        title: q.get('title') || undefined,
+        description: q.get('description') || undefined,
+        image: safeUrl(q.get('image') ?? '') || undefined,
+        // Text selected on the page (bookmarklet) or shared with the link starts the take as a quote.
+        take: quote && quote !== q.get('title') ? `“${quote}”\n\n` : '',
+    };
+    root.append(composer(draft, {
+        editableLink: true,
+        onPosted: () => {
+            root.replaceChildren(el('p', { class: 'fp-done' }, `Posted. ${REBUILD_NOTE}`), el('p', {}, el('a', { href: './' }, 'Go to your front page')));
+            // Opened by the bookmarklet: close the popup and go back to reading.
+            if (window.opener)
+                setTimeout(() => window.close(), 1500);
+        },
+    }));
+}
+// ---------------------------------------------------------------------------
+// Start
+// ---------------------------------------------------------------------------
+/** Reloads the page every `fp-refresh` seconds, but never while a dialog is open. */
+function autoRefresh() {
+    const seconds = Number(metaContent('fp-refresh'));
+    if (!(seconds > 0))
+        return;
+    const due = Date.now() + seconds * 1000;
+    setInterval(() => {
+        if (Date.now() >= due && !document.querySelector('dialog[open]'))
+            location.reload();
+    }, 15_000);
+}
+async function main() {
+    autoRefresh();
+    const kind = document.body.className;
+    let items = [];
+    if (kind === 'inbox') {
+        try {
+            items = (await (await fetch('inbox.json', { cache: 'no-store' })).json()).items;
+        }
+        catch {
+            /* no inbox data: plain page */
+        }
+        markNew(items);
+    }
     const link = document.getElementById('fp-signin');
     const refresh = () => {
         if (link)
             link.textContent = signedIn() ? 'Posting settings' : 'Curator sign-in';
-        void addQuoteButtons(items);
+        document.querySelector('.fp-newpost')?.remove();
+        if (signedIn() && kind !== 'compose')
+            document.body.append(el('a', { href: 'post.html', class: 'fp-newpost bookmarklet' }, 'New post'));
+        if (kind === 'inbox')
+            void setUpInbox(items);
+        else if (kind === 'front')
+            void setUpFront();
+        else if (kind === 'compose')
+            setUpPost();
     };
     link?.addEventListener('click', (e) => {
         e.preventDefault();
-        signInDialog(refresh);
+        signIn(refresh);
     });
     refresh();
 }

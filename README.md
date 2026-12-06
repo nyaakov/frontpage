@@ -34,7 +34,16 @@ You don't need the command line to post. Open your site's inbox page (`inbox.htm
 - **Site repo**: your site's repo as `owner/name` (filled in automatically on GitHub Pages).
 - **Token**: [create a fine-grained token](https://github.com/settings/personal-access-tokens/new) with **Repository access → Only select repositories →** your site's repo, and **Permissions → Contents → Read and write**.
 
-Each story then gets a **Quote** button: add your take and post. It commits `frontpage.json` to your repo and the site rebuilds in a minute or two. The token stays in that browser; visitors never see the buttons. The inbox also marks stories that are new since your last visit.
+Once signed in:
+
+- **Inbox:** each story gets a **Quote** button: add your take and post. Stories new since your last visit are marked.
+- **Front page:** each post gets **Edit** and **Delete**.
+- **New post** (bottom right, or `post.html`): post any link. That page also has:
+  - a **bookmarklet** to drag to your bookmarks bar. On any page, click it to post that page, with its preview; any text you selected starts your take as a quote.
+  - on **Android**, install the site (Chrome menu → *Add to Home screen*) and it appears in the **Share** menu of every app.
+  - on **iPhone**, make a Shortcut that shows in the Share Sheet, accepts URLs and opens `https://<your site>/post.html?url=` followed by the Shortcut Input.
+
+Every change commits `frontpage.json` to your repo, and the site rebuilds in a minute or two. The token stays in that browser; visitors never see any of the controls.
 
 Posts made this way are merged in the next time you run `frontpage publish`, so you can use both. Until then, `frontpage picks` won't list them.
 
