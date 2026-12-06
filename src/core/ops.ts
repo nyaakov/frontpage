@@ -1,19 +1,11 @@
 // Edits to a project. Shared by the CLI and (later) the browser extension, so every editing
 // rule lives here. Browser-safe: no Node imports. Functions mutate `data` in place.
-import { APP_NAME, SLOTS, type Pick, type Slot } from './model.ts';
-import { isPickId, newPickId, normalizeUrl, sortPicks, type Follow, type ProjectData, type SiteConfig } from './project.ts';
+import { APP_NAME, type Pick } from './model.ts';
+import { isPickId, newPickId, normalizeUrl, type Follow, type ProjectData, type SiteConfig } from './project.ts';
 import { safeUrl } from './text.ts';
 
 /** An error caused by the user's input, with a message fit to show them. */
 export class OpError extends Error {}
-
-/** "auto" (or empty) means: let the builder place it in the shortest column. */
-export function parseSlot(input: string): Slot | undefined {
-  const s = input.trim().toLowerCase();
-  if (s === '' || s === 'auto') return undefined;
-  if ((SLOTS as readonly string[]).includes(s)) return s as Slot;
-  throw new OpError(`Unknown slot "${input}". Use one of: ${SLOTS.join(', ')}, auto`);
-}
 
 /** Resolves a 1-based number or a URL to an index in `list`. */
 function findIndex<T extends { url: string }>(list: T[], ref: string, what: string): number {
@@ -63,8 +55,6 @@ export function renameFollow(data: ProjectData, ref: string, name: string) {
 // Picks
 // ---------------------------------------------------------------------------
 
-export type Position = 'first' | 'last' | number;
-
 /** Resolves a pick id ("kx7") or URL to an index. Picks have no numbers, since those would shift. */
 export function findPick(data: ProjectData, ref: string): number {
   const r = ref.trim().toLowerCase();
@@ -82,52 +72,34 @@ export function findPick(data: ProjectData, ref: string): number {
   return i;
 }
 
-/** Inserts a pick into its slot's group at `position` (1-based within the slot). */
-function insertPick(data: ProjectData, pick: Pick, position: Position) {
-  const picks = sortPicks(data.picks);
-  const group = picks.flatMap((p, i) => (p.slot === pick.slot ? [i] : []));
-  let at: number;
-  if (group.length === 0) {
-    picks.push(pick);
-    data.picks = sortPicks(picks);
-    return;
-  }
-  if (position === 'first') at = group[0];
-  else if (position === 'last') at = group[group.length - 1] + 1;
-  else at = position <= 1 ? group[0] : position > group.length ? group[group.length - 1] + 1 : group[position - 1];
-  picks.splice(at, 0, pick);
-  data.picks = picks;
-}
-
 /** A pick before it's added: the id is assigned by addPick. */
 export type NewPick = Omit<Pick, 'id'>;
 
-export function addPick(data: ProjectData, pick: NewPick, position: Position = 'first', now = new Date()): Pick {
+/** Adds a pick at the top of the page (newest first). */
+export function addPick(data: ProjectData, pick: NewPick, now = new Date()): Pick {
   const url = safeUrl(pick.url);
   if (!url) throw new OpError(`"${pick.url}" is not a valid URL`);
   const dupe = data.picks.find((p) => p.url === url);
-  if (dupe) throw new OpError(`That story is already on the front page (pick ${dupe.id})`);
+  if (dupe) throw new OpError(`That page is already on the front page (pick ${dupe.id})`);
   const id = newPickId(data.picks.map((p) => p.id));
   const entry = clean({ id, ...pick, url, added: pick.added ?? now.toISOString() });
-  insertPick(data, entry, position);
+  data.picks.unshift(entry);
   return entry;
 }
 
-/** Fields that can be edited. `null` clears a field; `slot: null` means auto placement. */
+/** Fields that can be edited. `null` clears a field. */
 export type PickPatch = {
-  headline?: string | null;
-  title?: string | null;
   comment?: string | null;
+  title?: string | null;
+  description?: string | null;
   image?: string | null;
   source?: string | null;
-  red?: boolean;
-  slot?: Slot | null;
 };
 
 export function updatePick(data: ProjectData, ref: string, patch: PickPatch): Pick {
   const i = findPick(data, ref);
   const pick = { ...data.picks[i] };
-  for (const key of ['headline', 'title', 'comment', 'source'] as const) {
+  for (const key of ['comment', 'title', 'description', 'source'] as const) {
     if (patch[key] !== undefined) pick[key] = patch[key]?.trim() || undefined;
   }
   if (patch.image !== undefined) {
@@ -135,27 +107,8 @@ export function updatePick(data: ProjectData, ref: string, patch: PickPatch): Pi
     if (patch.image && !image) throw new OpError(`"${patch.image}" is not a valid image URL`);
     pick.image = image || undefined;
   }
-  if (patch.red !== undefined) pick.red = patch.red || undefined;
-
-  const updated = clean(pick);
-  if (patch.slot !== undefined && (patch.slot ?? undefined) !== data.picks[i].slot) {
-    data.picks.splice(i, 1);
-    updated.slot = patch.slot ?? undefined;
-    insertPick(data, clean(updated), 'first');
-  } else {
-    data.picks[i] = updated;
-  }
-  return updated;
-}
-
-/** Moves a pick to another slot and/or position within its slot. */
-export function movePick(data: ProjectData, ref: string, slot: Slot | null | undefined, position: Position = 'first'): Pick {
-  const i = findPick(data, ref);
-  const [pick] = data.picks.splice(i, 1);
-  if (slot !== undefined) pick.slot = slot ?? undefined;
-  const moved = clean(pick);
-  insertPick(data, moved, position);
-  return moved;
+  data.picks[i] = clean(pick);
+  return data.picks[i];
 }
 
 /** Removes several picks, resolving all references before removing any. */

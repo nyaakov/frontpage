@@ -1,7 +1,7 @@
 // Shared data model. Browser-safe: no Node imports.
 
 export const APP_NAME = 'frontpage';
-export const APP_URL = 'https://github.com/OWNER/frontpage'; // TODO: set once the repo exists
+export const APP_URL = 'https://github.com/nyaakov/frontpage';
 
 /**
  * XML namespace for curator data in published feeds. A namespace URI is only an identifier;
@@ -10,25 +10,21 @@ export const APP_URL = 'https://github.com/OWNER/frontpage'; // TODO: set once t
 export const NS = 'https://frontpage-rss.github.io/ns/1.0';
 export const NS_PREFIX = 'fp';
 
-export const SLOTS = ['top', 'lead', 'left', 'middle', 'right'] as const;
-export type Slot = (typeof SLOTS)[number];
-
-/** A story the curator has put on their front page (one entry in frontpage.json). */
+/**
+ * A post on the front page (one entry in frontpage.json): the curator's take, shown above a
+ * preview card of the linked page, like a quote post. Stored newest first.
+ */
 export type Pick = {
   /** Short permanent id, e.g. "kx7", used to refer to the pick in commands. Never changes. */
   id: string;
   url: string;
-  /** The curator's headline. Falls back to `title`, then the URL. */
-  headline?: string;
-  /** The story's original title. */
-  title?: string;
-  /** Editorial comment shown under the headline. */
+  /** The curator's take, shown above the preview card. */
   comment?: string;
-  /** Where on the page it goes. Picks without a slot are spread across the three columns. */
-  slot?: Slot;
-  /** Red, attention-grabbing headline. */
-  red?: boolean;
-  /** Optional image, shown above lead stories. */
+  /** Preview card: the page's own title. */
+  title?: string;
+  /** Preview card: the page's own description. */
+  description?: string;
+  /** Preview card: the page's preview image. */
   image?: string;
   /** Name of the feed or site it came from. */
   source?: string;
@@ -51,6 +47,8 @@ export type FeedItem = {
   title: string;
   link: string;
   summary: string;
+  /** Preview image from the feed (media:content, media:thumbnail, an image enclosure or the first <img>). */
+  image?: string;
   /** Epoch ms. Items without a date get the time they were fetched. */
   published: number;
   curator?: CuratorInfo;

@@ -1,7 +1,7 @@
 {
   "name": "frontpage",
   "version": "0.1.0",
-  "description": "A self-hosted, Drudge-style front page built from RSS. Follow anything on the web, pick stories, add your take.",
+  "description": "A self-hosted front page built from RSS. Follow anything on the web, post links with your take.",
   "license": "MIT",
   "type": "module",
   "bin": {

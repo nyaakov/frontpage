@@ -2,7 +2,7 @@
 // Browser-safe: no Node imports.
 import { XMLParser } from 'fast-xml-parser';
 import { NS, type FeedItem, type ParsedFeed } from './model.ts';
-import { htmlToText, safeUrl } from './text.ts';
+import { decodeEntities, htmlToText, safeUrl } from './text.ts';
 
 const MAX_ITEMS = 100;
 
@@ -72,7 +72,32 @@ function parseDate(s: string): number | null {
   return Number.isFinite(t) ? t : null;
 }
 
-type RawItem = { id: string; title: string; link: string; html: string; date: string };
+type RawItem = { id: string; title: string; link: string; html: string; date: string; image: string };
+
+const asList = (v: Node): Node[] => (v == null ? [] : Array.isArray(v) ? v : [v]);
+const isImageType = (t: unknown) => typeof t === 'string' && /^image\//i.test(t);
+
+/** Image URLs from Media RSS elements on `n` (an item or a media:group). */
+function mediaImages(n: Node): string[] {
+  const out: string[] = [];
+  for (const m of asList(n?.['media:content'])) {
+    const type = m?.['@_type'];
+    const medium = m?.['@_medium'];
+    if (m?.['@_url'] && (medium === 'image' || isImageType(type) || (!type && !medium))) out.push(m['@_url']);
+  }
+  for (const m of asList(n?.['media:thumbnail'])) if (m?.['@_url']) out.push(m['@_url']);
+  return out;
+}
+
+/** The best preview image for a feed item: Media RSS, then image enclosures, then the first <img> in its HTML. */
+function itemImage(it: Node, html: string): string {
+  const candidates = [...asList(it['media:group']).flatMap(mediaImages), ...mediaImages(it)];
+  for (const e of asList(it.enclosure)) if (isImageType(e?.['@_type']) && e?.['@_url']) candidates.push(e['@_url']);
+  for (const l of asList(it.link)) if (l?.['@_rel'] === 'enclosure' && isImageType(l?.['@_type']) && l?.['@_href']) candidates.push(l['@_href']);
+  const img = /<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/i.exec(html)?.[1];
+  if (img) candidates.push(decodeEntities(img));
+  return candidates.find((c) => typeof c === 'string' && c.trim()) ?? '';
+}
 
 function finishItem(base: string, raw: RawItem, now: number): FeedItem | null {
   const link = safeUrl(raw.link, base);
@@ -84,6 +109,7 @@ function finishItem(base: string, raw: RawItem, now: number): FeedItem | null {
     title: title.slice(0, 500),
     link,
     summary: htmlToText(raw.html).slice(0, 2000),
+    image: safeUrl(raw.image, base) || undefined,
     // Don't let future-dated items pin themselves to the top.
     published: Math.min(parseDate(raw.date) ?? now, now),
   };
@@ -121,6 +147,7 @@ export function parseFeed(xml: string, feedUrl: string, now = Date.now()): Parse
             link: pickLink(it.link) || (guidIsLink ? guid : ''),
             html: txt(it.description) || txt(it['content:encoded']),
             date: txt(it.pubDate) || txt(it['dc:date']),
+            image: itemImage(it, `${txt(it.description)} ${txt(it['content:encoded'])}`),
           },
           now,
         );
@@ -155,6 +182,7 @@ export function parseFeed(xml: string, feedUrl: string, now = Date.now()): Parse
             link: pickLink(e.link),
             html: txt(e.summary) || txt(e.content),
             date: txt(e.published) || txt(e.updated),
+            image: itemImage(e, `${txt(e.summary)} ${txt(e.content)}`),
           },
           now,
         ),
@@ -180,6 +208,7 @@ export function parseFeed(xml: string, feedUrl: string, now = Date.now()): Parse
             link: pickLink(it.link),
             html: txt(it.description) || txt(it['content:encoded']),
             date: txt(it['dc:date']),
+            image: itemImage(it, `${txt(it.description)} ${txt(it['content:encoded'])}`),
           },
           now,
         ),

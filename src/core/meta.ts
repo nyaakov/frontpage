@@ -1,9 +1,9 @@
-// Reads a web page's title, site name and preview image, for picking stories by URL.
+// Reads a web page's title, description, site name and preview image, for picking stories by URL.
 // Browser-safe: no Node imports.
 import { fetchText, parseAttrs, type FetchOptions } from './fetch.ts';
 import { decodeEntities, htmlToText, safeUrl } from './text.ts';
 
-export type PageMeta = { url: string; title: string; siteName: string; image: string };
+export type PageMeta = { url: string; title: string; description: string; siteName: string; image: string };
 
 export function extractPageMeta(html: string, pageUrl: string): PageMeta {
   // Only the <head> matters; avoid scanning megabytes of body.
@@ -20,6 +20,7 @@ export function extractPageMeta(html: string, pageUrl: string): PageMeta {
   return {
     url: safeUrl(meta['og:url'], pageUrl) || safeUrl(canonical?.href, pageUrl) || pageUrl,
     title: htmlToText(meta['og:title'] ?? meta['twitter:title'] ?? decodeEntities(titleTag)).slice(0, 300),
+    description: htmlToText(meta['og:description'] ?? meta['twitter:description'] ?? meta.description ?? '').slice(0, 500),
     siteName: htmlToText(meta['og:site_name'] ?? '').slice(0, 100),
     image: safeUrl(meta['og:image'] ?? meta['twitter:image'], pageUrl),
   };

@@ -1,4 +1,4 @@
-// Reads a web page's title, site name and preview image, for picking stories by URL.
+// Reads a web page's title, description, site name and preview image, for picking stories by URL.
 // Browser-safe: no Node imports.
 import { fetchText, parseAttrs } from './fetch.js';
 import { decodeEntities, htmlToText, safeUrl } from './text.js';
@@ -17,6 +17,7 @@ export function extractPageMeta(html, pageUrl) {
     return {
         url: safeUrl(meta['og:url'], pageUrl) || safeUrl(canonical?.href, pageUrl) || pageUrl,
         title: htmlToText(meta['og:title'] ?? meta['twitter:title'] ?? decodeEntities(titleTag)).slice(0, 300),
+        description: htmlToText(meta['og:description'] ?? meta['twitter:description'] ?? meta.description ?? '').slice(0, 500),
         siteName: htmlToText(meta['og:site_name'] ?? '').slice(0, 100),
         image: safeUrl(meta['og:image'] ?? meta['twitter:image'], pageUrl),
     };

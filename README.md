@@ -1,8 +1,8 @@
 # frontpage
 
-A self-hosted front page in the style of the Drudge Report, built from RSS.
+A self-hosted front page of links with your take on each, built from RSS.
 
-You follow sources from anywhere on the web: news sites, blogs, newsletters, YouTube channels, and other curators. You pick the stories that matter, write your own headlines, and add your take. The result is a static site that you host for free on GitHub Pages (or anywhere else).
+You follow sources from anywhere on the web: news sites, blogs, newsletters, YouTube channels, and other curators. You pick the stories that matter and post them with your take above a preview of the page, like a quote post. The result is a static site that you host for free on GitHub Pages (or anywhere else).
 
 There is no server, database or account. You never edit a config file by hand: everything is done from the command line, and later from the browser extension.
 
@@ -15,7 +15,7 @@ cd my-frontpage
 
 frontpage follow theverge.com                    # any website; its feed is found automatically
 frontpage inbox                                  # the latest stories from all your sources
-frontpage pick 3                                 # asks for your headline, comment and placement
+frontpage pick 3                                 # asks for your take, then posts it
 frontpage preview                                # http://localhost:4000
 ```
 
@@ -27,22 +27,32 @@ To put your front page online:
 
 After that, run `frontpage publish` whenever you change your picks. The site rebuilds in about a minute, and the inbox refreshes every 30 minutes.
 
+## Posting from your site
+
+You don't need the command line to post. Open your site's inbox page (`inbox.html`), click **Curator sign-in** at the bottom, and enter:
+
+- **Site repo**: your site's repo as `owner/name` (filled in automatically on GitHub Pages).
+- **Token**: [create a fine-grained token](https://github.com/settings/personal-access-tokens/new) with **Repository access → Only select repositories →** your site's repo, and **Permissions → Contents → Read and write**.
+
+Each story then gets a **Quote** button: add your take and post. It commits `frontpage.json` to your repo and the site rebuilds in a minute or two. The token stays in that browser; visitors never see the buttons. The inbox also marks stories that are new since your last visit.
+
+Posts made this way are merged in the next time you run `frontpage publish`, so you can use both. Until then, `frontpage picks` won't list them.
+
 ## Commands
 
 | | |
 |---|---|
-| `init [dir]` | Create a site. It asks for a title and offers starter news sources. |
+| `init [dir]` | Create a site. It asks for a title. `--starters` also follows a few general news sources. |
 | `config [key] [value]` | Show or change settings: `title`, `tagline`, `author`, `refreshMinutes`, `inbox.*` |
 | `follow <url\|file.opml>...` | Follow a website, feed or curator. `--name` sets a display name. `--force` adds a source even if no feed can be found right now. |
 | `unfollow <#\|url>...` | Stop following |
 | `rename <#\|url> <name>` | Change a source's display name |
 | `follows` | List your sources, with ✓ or ✗ from the last fetch |
 | `inbox` | Fetch your sources and list the newest stories, numbered. Filters: `--source`, `--search`, `--limit`, `--cached` |
-| `pick <#\|url>` | Put a story on the front page. Flags: `--headline`, `--comment`, `--slot top\|lead\|left\|middle\|right\|auto`, `--red`, `--image`, `--position`. Without flags it asks. |
-| `picks` | Show the front page by slot, with each pick's id (like `kx7`). Ids never change. |
-| `edit <id\|url>` | Change a pick, by asking or with the same flags as `pick`. `""` clears a field and `--no-red` removes red. |
-| `move <id\|url> [slot]` | Move a pick to another slot. `--position first\|last\|n` sets its place in the slot. |
-| `unpick <id\|url>... \| --all` | Take stories off the front page |
+| `pick <#\|url>` | Post a page to the front page, newest first. It asks for your take (optional); `--comment` sets it directly. The page's title, description and image are saved for the preview card; `--title` and `--image` override them. |
+| `picks` | List your posts, newest first, with each one's id (like `kx7`). Ids never change. |
+| `edit <id\|url>` | Change a post, by asking or with `--comment`, `--title`, `--description`, `--image`. `""` clears a field. |
+| `unpick <id\|url>... \| --all` | Take posts off the front page |
 | `build` | Build the static site into `_site/` |
 | `preview` | Build and serve the site locally |
 | `publish` | Commit and push your site files so GitHub rebuilds the site |
@@ -51,7 +61,7 @@ After that, run `frontpage publish` whenever you change your picks. The site reb
 
 | File | What it is |
 |---|---|
-| `index.html` | **Your front page**: top headlines, a lead story and three columns, each pick with an optional comment |
+| `index.html` | **Your front page**: your posts, newest first, each with your take above a preview card of the page |
 | `inbox.html` | **The firehose**: everything from your sources, newest first |
 | `feed.xml` | Your picks as RSS. Anyone can follow your front page in any RSS reader. |
 | `follows.opml` | Your sources, so others can discover what you read |
@@ -73,16 +83,15 @@ The `.frontpage/` folder caches the last inbox, so `pick <number>` works without
 
 ## The `fp` RSS extension
 
-Each item in `feed.xml` is a normal RSS item. `<link>` points to the original story and `<description>` holds the comment. Curator data is also included in a namespace:
+Each item in `feed.xml` is a normal RSS item. `<title>` is the page's own title, `<link>` points to the page and `<description>` holds the curator's take. Curator data is also included in a namespace:
 
 ```xml
 <rss version="2.0" xmlns:fp="https://frontpage-rss.github.io/ns/1.0">
   <item>
-    <title>Curator's headline</title>
+    <title>The page's own title</title>
     <link>https://original.example/story</link>
     <description>Curator's comment</description>
     <source url="https://original.example/feed.xml">Original Site</source>
-    <fp:headline>Curator's headline</fp:headline>
     <fp:comment>Curator's comment</fp:comment>
     <fp:originalTitle>The story's own title</fp:originalTitle>
   </item>

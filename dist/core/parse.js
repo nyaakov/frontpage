@@ -2,7 +2,7 @@
 // Browser-safe: no Node imports.
 import { XMLParser } from 'fast-xml-parser';
 import { NS } from './model.js';
-import { htmlToText, safeUrl } from './text.js';
+import { decodeEntities, htmlToText, safeUrl } from './text.js';
 const MAX_ITEMS = 100;
 const parser = new XMLParser({
     ignoreAttributes: false,
@@ -72,6 +72,36 @@ function parseDate(s) {
     const t = Date.parse(s.trim());
     return Number.isFinite(t) ? t : null;
 }
+const asList = (v) => (v == null ? [] : Array.isArray(v) ? v : [v]);
+const isImageType = (t) => typeof t === 'string' && /^image\//i.test(t);
+/** Image URLs from Media RSS elements on `n` (an item or a media:group). */
+function mediaImages(n) {
+    const out = [];
+    for (const m of asList(n?.['media:content'])) {
+        const type = m?.['@_type'];
+        const medium = m?.['@_medium'];
+        if (m?.['@_url'] && (medium === 'image' || isImageType(type) || (!type && !medium)))
+            out.push(m['@_url']);
+    }
+    for (const m of asList(n?.['media:thumbnail']))
+        if (m?.['@_url'])
+            out.push(m['@_url']);
+    return out;
+}
+/** The best preview image for a feed item: Media RSS, then image enclosures, then the first <img> in its HTML. */
+function itemImage(it, html) {
+    const candidates = [...asList(it['media:group']).flatMap(mediaImages), ...mediaImages(it)];
+    for (const e of asList(it.enclosure))
+        if (isImageType(e?.['@_type']) && e?.['@_url'])
+            candidates.push(e['@_url']);
+    for (const l of asList(it.link))
+        if (l?.['@_rel'] === 'enclosure' && isImageType(l?.['@_type']) && l?.['@_href'])
+            candidates.push(l['@_href']);
+    const img = /<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/i.exec(html)?.[1];
+    if (img)
+        candidates.push(decodeEntities(img));
+    return candidates.find((c) => typeof c === 'string' && c.trim()) ?? '';
+}
 function finishItem(base, raw, now) {
     const link = safeUrl(raw.link, base);
     const title = htmlToText(raw.title);
@@ -83,6 +113,7 @@ function finishItem(base, raw, now) {
         title: title.slice(0, 500),
         link,
         summary: htmlToText(raw.html).slice(0, 2000),
+        image: safeUrl(raw.image, base) || undefined,
         // Don't let future-dated items pin themselves to the top.
         published: Math.min(parseDate(raw.date) ?? now, now),
     };
@@ -116,6 +147,7 @@ export function parseFeed(xml, feedUrl, now = Date.now()) {
                     link: pickLink(it.link) || (guidIsLink ? guid : ''),
                     html: txt(it.description) || txt(it['content:encoded']),
                     date: txt(it.pubDate) || txt(it['dc:date']),
+                    image: itemImage(it, `${txt(it.description)} ${txt(it['content:encoded'])}`),
                 }, now);
                 if (item && p) {
                     const sourceUrl = safeUrl(it.source?.['@_url']);
@@ -144,6 +176,7 @@ export function parseFeed(xml, feedUrl, now = Date.now()) {
                 link: pickLink(e.link),
                 html: txt(e.summary) || txt(e.content),
                 date: txt(e.published) || txt(e.updated),
+                image: itemImage(e, `${txt(e.summary)} ${txt(e.content)}`),
             }, now)),
         };
     }
@@ -162,6 +195,7 @@ export function parseFeed(xml, feedUrl, now = Date.now()) {
                 link: pickLink(it.link),
                 html: txt(it.description) || txt(it['content:encoded']),
                 date: txt(it['dc:date']),
+                image: itemImage(it, `${txt(it.description)} ${txt(it['content:encoded'])}`),
             }, now)),
         };
     }

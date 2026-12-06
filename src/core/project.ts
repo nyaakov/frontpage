@@ -1,7 +1,7 @@
 // The project file (frontpage.json): format, validation and serialization.
 // Browser-safe: no Node imports. The CLI reads and writes it on disk; the extension will do
 // the same through the GitHub API.
-import { SLOTS, type Pick, type Slot } from './model.ts';
+import type { Pick } from './model.ts';
 import { safeUrl } from './text.ts';
 
 export const PROJECT_FILE = 'frontpage.json';
@@ -48,13 +48,6 @@ export const DEFAULT_SITE: SiteConfig = {
 export function newProject(site: Partial<Omit<SiteConfig, 'inbox'>> = {}): ProjectData {
   return { version: SCHEMA_VERSION, site: { ...DEFAULT_SITE, inbox: { ...DEFAULT_SITE.inbox }, ...site }, follows: [], picks: [] };
 }
-
-/** Order picks appear in the file and in listings: grouped by slot, auto-placed last. */
-const SLOT_ORDER: (Slot | undefined)[] = ['top', 'lead', 'left', 'middle', 'right', undefined];
-export const slotRank = (slot: Slot | undefined) => SLOT_ORDER.indexOf(slot);
-
-/** Stable sort by slot, keeping the curator's order within each slot. */
-export const sortPicks = (picks: Pick[]) => [...picks].sort((a, b) => slotRank(a.slot) - slotRank(b.slot));
 
 // ---------------------------------------------------------------------------
 // Validation
@@ -128,8 +121,6 @@ export function validateProject(raw: unknown): { data: ProjectData; warnings: st
   rawPicks.forEach((p, i) => {
     const url = safeUrl(str(p.url));
     if (!url) return warnings.push(`picks[${i}]: invalid URL; skipped`);
-    const slot = str(p.slot).toLowerCase();
-    if (slot && slot !== 'auto' && !SLOTS.includes(slot as Slot)) warnings.push(`picks[${i}]: unknown slot "${slot}"; placed automatically`);
     let id = keptId[i];
     if (!id) {
       id = newPickId(ids);
@@ -139,11 +130,10 @@ export function validateProject(raw: unknown): { data: ProjectData; warnings: st
     picks.push({
       id,
       url,
-      headline: opt(str(p.headline)),
+      // Older files had a separate headline in the curator's own words; it becomes the take.
+      comment: opt(str(p.comment)) ?? opt(str(p.headline)),
       title: opt(str(p.title)),
-      comment: opt(str(p.comment)),
-      slot: SLOTS.includes(slot as Slot) ? (slot as Slot) : undefined,
-      red: p.red === true || undefined,
+      description: opt(str(p.description)),
       image: opt(safeUrl(str(p.image))),
       source: opt(str(p.source)),
       sourceUrl: opt(safeUrl(str(p.sourceUrl))),
@@ -153,7 +143,7 @@ export function validateProject(raw: unknown): { data: ProjectData; warnings: st
 
   // `assignedIds`: some picks got new ids, so the caller should save right away, or the ids
   // shown to the user would be different on the next load.
-  return { data: { version: SCHEMA_VERSION, site, follows, picks: sortPicks(picks) }, warnings, assignedIds };
+  return { data: { version: SCHEMA_VERSION, site, follows, picks }, warnings, assignedIds };
 }
 
 export function parseProject(text: string): { data: ProjectData; warnings: string[]; assignedIds: boolean } {
@@ -170,7 +160,49 @@ export function parseProject(text: string): { data: ProjectData; warnings: strin
   return validateProject(raw);
 }
 
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * Three-way list merge keyed by `key`: starts from `theirs`, drops entries we removed since
+ * `base`, applies our edits, and adds our new entries (at the front when `newFirst`).
+ */
+function mergeList<T>(key: (x: T) => string, base: T[], ours: T[], theirs: T[], newFirst: boolean): T[] {
+  const b = new Map(base.map((x) => [key(x), x]));
+  const o = new Map(ours.map((x) => [key(x), x]));
+  const kept = theirs
+    .filter((x) => !(b.has(key(x)) && !o.has(key(x))))
+    .map((x) => {
+      const mine = o.get(key(x));
+      const was = b.get(key(x));
+      return mine && was && !same(mine, was) ? mine : x;
+    });
+  const have = new Set(kept.map(key));
+  const added = ours.filter((x) => !b.has(key(x)) && !have.has(key(x)));
+  return newFirst ? [...added, ...kept] : [...kept, ...added];
+}
+
+/**
+ * Merges two edited copies of a project that started from `base`: one edited here (`ours`),
+ * one edited elsewhere, e.g. posts made from the browser (`theirs`). Neither side's additions,
+ * removals or edits are lost; when both edited the same entry or setting, ours wins.
+ */
+export function mergeProjects(base: ProjectData, ours: ProjectData, theirs: ProjectData): ProjectData {
+  const site = JSON.parse(JSON.stringify(theirs.site)) as SiteConfig;
+  for (const k of Object.keys(ours.site) as (keyof SiteConfig)[]) {
+    if (!same(ours.site[k], base.site[k])) (site as Record<string, unknown>)[k] = ours.site[k];
+  }
+  const picks = mergeList((p: Pick) => p.id, base.picks, ours.picks, theirs.picks, true);
+  // The same page could have been posted on both sides under different ids; keep the first.
+  const urls = new Set<string>();
+  return {
+    version: SCHEMA_VERSION,
+    site,
+    follows: mergeList((f: Follow) => f.url, base.follows, ours.follows, theirs.follows, false),
+    picks: picks.filter((p) => !urls.has(p.url) && urls.add(p.url)),
+  };
+}
+
 /** Deterministic, diff-friendly JSON. Undefined fields are dropped. */
 export function serializeProject(data: ProjectData): string {
-  return JSON.stringify({ ...data, version: SCHEMA_VERSION, picks: sortPicks(data.picks) }, null, 2) + '\n';
+  return JSON.stringify({ ...data, version: SCHEMA_VERSION, picks: data.picks }, null, 2) + '\n';
 }

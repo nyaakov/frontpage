@@ -1,7 +1,6 @@
 import { APP_NAME, APP_URL, escapeXml, h, hostOf, NS, NS_PREFIX, truncate, } from '../core/index.js';
-// ---------------------------------------------------------------------------
-// Shared page shell
-// ---------------------------------------------------------------------------
+/** The in-browser editor (compiled from src/web/editor.ts), copied into the site by the builder. */
+export const EDITOR_SCRIPT = 'app/web/editor.js';
 function page(config, opts, body) {
     return h `<!doctype html>
 <html lang="en">
@@ -15,6 +14,8 @@ ${config.tagline ? h `<meta name="description" content="${config.tagline}">` : '
 <link rel="alternate" type="application/rss+xml" title="${config.title}" href="feed.xml">
 <link rel="blogroll" type="text/xml+opml" href="follows.opml">
 <link rel="stylesheet" href="style.css">
+${opts.head ?? ''}
+${opts.script ? h `<script type="module" src="${opts.script}"></script>` : ''}
 </head>
 <body class="${opts.className}">
 ${body}
@@ -34,48 +35,40 @@ function footer(config, generated, here) {
     · <a href="feed.xml">RSS</a>
   </nav>
   <p>Updated ${fmtUpdated(generated)}${config.author ? h ` · Edited by ${config.author}` : ''}</p>
-  <p class="made">Made with <a href="${APP_URL}">${APP_NAME}</a></p>
+  <p class="made">Made with <a href="${APP_URL}">${APP_NAME}</a>${here === 'inbox' ? h ` · <a href="#" id="fp-signin">Curator sign-in</a>` : ''}</p>
 </footer>`;
 }
 // ---------------------------------------------------------------------------
 // Front page
 // ---------------------------------------------------------------------------
-const headlineOf = (p) => p.headline || p.title || p.url;
-function story(p, cls = '') {
-    const tip = [p.title && p.title !== p.headline ? p.title : '', p.source || hostOf(p.url)].filter(Boolean).join(' — ');
-    return h `<div class="story ${cls}">
-  <a href="${p.url}" class="${p.red ? 'red' : ''}" title="${tip}" target="_blank" rel="noopener">${headlineOf(p)}</a>
-  ${p.comment ? h `<p class="comment">${p.comment}</p>` : ''}
-</div>`;
+const fmtDate = (iso) => {
+    const d = new Date(iso);
+    return Number.isFinite(d.getTime()) ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }) : '';
+};
+/** One post: the curator's take above a preview card of the linked page. */
+function post(p) {
+    return h `<article class="post" id="${p.id}">
+  ${p.comment ? h `<p class="take">${p.comment}</p>` : ''}
+  <a class="card${p.image ? '' : ' plain'}" href="${p.url}" target="_blank" rel="noopener">
+    ${p.image ? h `<img src="${p.image}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}
+    <span class="card-body">
+      <span class="domain">${hostOf(p.url)}</span>
+      <span class="card-title">${p.title || p.url}</span>
+      ${p.description ? h `<span class="desc">${p.description}</span>` : ''}
+    </span>
+  </a>
+  ${p.added ? h `<a class="when" href="#${p.id}"><time datetime="${p.added}">${fmtDate(p.added)}</time></a>` : ''}
+</article>`;
 }
 export function renderFront(config, picks, generated) {
-    const top = picks.filter((p) => p.slot === 'top');
-    const lead = picks.filter((p) => p.slot === 'lead');
-    const cols = {
-        left: picks.filter((p) => p.slot === 'left'),
-        middle: picks.filter((p) => p.slot === 'middle'),
-        right: picks.filter((p) => p.slot === 'right'),
-    };
-    // Unslotted picks fill whichever column is currently shortest, in order.
-    for (const p of picks.filter((x) => !x.slot)) {
-        const shortest = Object.keys(cols).reduce((a, b) => (cols[b].length < cols[a].length ? b : a));
-        cols[shortest].push(p);
-    }
-    const column = (items) => h `<div class="col">${items.map((p) => [story(p), h `<hr>`])}</div>`;
     return page(config, { title: config.title, refresh: true, className: 'front' }, h `<main>
-${top.length ? h `<section class="top">${top.map((p) => story(p))}</section><hr class="wide">` : ''}
-${lead.length
-        ? h `<section class="lead">${lead.map((p) => h `${p.image ? h `<a href="${p.url}" target="_blank" rel="noopener"><img src="${p.image}" alt=""></a>` : ''}${story(p, 'lead-story')}`)}</section>`
-        : ''}
 <header class="masthead">
   <h1><a href="./">${config.title}</a></h1>
   ${config.tagline ? h `<p>${config.tagline}</p>` : ''}
 </header>
-<hr class="wide">
 ${picks.length
-        ? h `<section class="columns">${column(cols.left)}${column(cols.middle)}${column(cols.right)}</section>`
-        : h `<p class="empty">Nothing on the front page yet. Add one with <code>frontpage pick</code>.</p>`}
-<hr class="wide">
+        ? h `<section class="timeline">${picks.map(post)}</section>`
+        : h `<p class="empty">Nothing here yet. Post something with <code>frontpage pick</code>.</p>`}
 </main>
 ${footer(config, generated, 'front')}`);
 }
@@ -97,17 +90,23 @@ function feedStatus(f) {
   <span class="dim">${f.ok ? `${f.count} items` : `failed: ${f.error}`}</span>
 </li>`;
 }
-export function renderInbox(config, inbox) {
+export function renderInbox(config, inbox, publishing = { repo: '', branch: '' }) {
     const now = Date.parse(inbox.generated);
     const failed = inbox.feeds.filter((f) => !f.ok).length;
-    return page(config, { title: `Inbox · ${config.title}`, className: 'inbox' }, h `<main>
+    return page(config, {
+        title: `Inbox · ${config.title}`,
+        className: 'inbox',
+        head: h `<meta name="fp-repo" content="${publishing.repo}">
+<meta name="fp-branch" content="${publishing.branch}">`,
+        script: EDITOR_SCRIPT,
+    }, h `<main>
 <header class="masthead small">
   <h1><a href="./">${config.title}</a></h1>
   <p>Inbox: everything from ${inbox.feeds.length} source${inbox.feeds.length === 1 ? '' : 's'}${failed ? `, ${failed} failing` : ''}.</p>
 </header>
 <hr class="wide">
 ${inbox.items.length
-        ? h `<ol class="river">${inbox.items.map((it) => h `<li>
+        ? h `<ol class="river">${inbox.items.map((it, i) => h `<li data-i="${i}">
   <span class="when" title="${new Date(it.published).toUTCString()}">${when(it.published, now)}</span>
   <div>
     <span class="src">${it.feedTitle}</span>
@@ -129,22 +128,20 @@ ${footer(config, inbox.generated, 'inbox')}`);
 // ---------------------------------------------------------------------------
 // Published feeds
 // ---------------------------------------------------------------------------
-/** RSS 2.0 feed of the curator's picks. Links point at the original stories. */
+/** RSS 2.0 feed of the curator's posts, newest first. Links point at the original pages; the description is the take. */
 export function renderPicksFeed(config, picks, generated, baseUrl) {
-    const order = ['lead', 'top', undefined, 'left', 'middle', 'right'];
-    const sorted = [...picks].sort((a, b) => order.indexOf(a.slot) - order.indexOf(b.slot));
     const x = escapeXml;
     const el = (name, value) => (value ? `\n      <${NS_PREFIX}:${name}>${x(value)}</${NS_PREFIX}:${name}>` : '');
-    const items = sorted
+    const items = picks
         .map((p) => {
         const pub = p.added && Number.isFinite(Date.parse(p.added)) ? `\n      <pubDate>${new Date(p.added).toUTCString()}</pubDate>` : '';
         const source = p.sourceUrl ? `\n      <source url="${x(p.sourceUrl)}">${x(p.source ?? hostOf(p.sourceUrl))}</source>` : '';
         return `
     <item>
-      <title>${x(headlineOf(p))}</title>
+      <title>${x(p.title || hostOf(p.url))}</title>
       <link>${x(p.url)}</link>
       <guid isPermaLink="false">${x(p.url)}</guid>${pub}
-      <description>${x(p.comment ?? '')}</description>${source}${el('headline', p.headline)}${el('comment', p.comment)}${el('originalTitle', p.title)}
+      <description>${x(p.comment ?? '')}</description>${source}${el('comment', p.comment)}${el('originalTitle', p.title)}
     </item>`;
     })
         .join('');
@@ -182,56 +179,87 @@ export function renderOpml(config, feeds, generated) {
 // Styles
 // ---------------------------------------------------------------------------
 export const STYLES = `
+:root {
+  --bg: #f6f6f4; --surface: #fff; --text: #14171a; --muted: #5f6870; --line: #e2e4e6; --accent: #1d6fd8;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0f1113; --surface: #181b1f; --text: #e8eaed; --muted: #9aa3ab; --line: #2a2f35; --accent: #6aa8ff; }
+}
 * { box-sizing: border-box; }
-html { background: #fff; }
-body { margin: 0; color: #000; background: #fff; font-family: "Courier New", Courier, monospace; font-size: 17px; line-height: 1.3; }
-a { color: #000; text-decoration: underline; }
-a:visited { color: #333; }
-a.red, a.red:visited { color: #d00; }
-main { max-width: 1080px; margin: 0 auto; padding: 12px 16px; }
-hr { border: 0; border-top: 1px solid #000; width: 60%; margin: 12px 0; }
-hr.wide { width: 100%; margin: 16px 0; }
-.front { font-weight: bold; }
-.story { margin: 0; overflow-wrap: anywhere; }
-.comment { font-weight: normal; font-size: 14px; margin: 4px 0 0; }
-.top .story { margin: 6px 0; font-size: 19px; }
-.lead { text-align: center; margin: 16px 0 8px; }
-.lead img { display: block; max-width: min(100%, 560px); max-height: 420px; margin: 0 auto 10px; }
-.lead-story { margin-bottom: 14px; }
-.lead-story a { font-size: clamp(30px, 5.5vw, 54px); line-height: 1.05; text-transform: uppercase; }
-.lead-story .comment { font-size: 16px; }
-.masthead { text-align: center; margin: 10px 0; }
-.masthead h1 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: clamp(34px, 7vw, 68px); letter-spacing: -1px; line-height: 1; }
-.masthead h1 a { text-decoration: none; color: #000; }
-.masthead p { margin: 6px 0 0; font-size: 14px; font-weight: normal; }
-.masthead.small h1 { font-size: 36px; }
-.columns { display: grid; grid-template-columns: repeat(3, 1fr); }
-.col { padding: 0 16px; min-width: 0; }
-.col + .col { border-left: 1px solid #000; }
-.col .story { font-size: 17px; }
-.empty { text-align: center; font-weight: normal; padding: 32px 0; }
-footer { text-align: center; font-size: 14px; padding: 8px 16px 32px; font-weight: bold; }
-footer p { margin: 6px 0; font-weight: normal; }
+html { background: var(--bg); }
+body {
+  margin: 0; color: var(--text); background: var(--bg); line-height: 1.45; font-size: 16px;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+a { color: var(--accent); }
+main { max-width: 620px; margin: 0 auto; padding: 16px; }
+code { background: var(--line); padding: 1px 4px; border-radius: 4px; font-size: 0.9em; }
+.dim { color: var(--muted); }
+.empty { text-align: center; color: var(--muted); padding: 48px 0; }
+
+.masthead { text-align: center; padding: 24px 0 12px; }
+.masthead h1 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: clamp(32px, 7vw, 48px); line-height: 1.05; letter-spacing: -0.5px; }
+.masthead h1 a { color: var(--text); text-decoration: none; }
+.masthead p { margin: 8px 0 0; color: var(--muted); }
+.masthead.small h1 { font-size: 30px; }
+
+.timeline { display: flex; flex-direction: column; }
+.post { padding: 20px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.take { margin: 0 0 12px; font-size: 18px; white-space: pre-line; }
+.card { display: block; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--surface); color: var(--text); text-decoration: none; }
+.card:hover { border-color: var(--muted); }
+.card img { display: block; width: 100%; aspect-ratio: 1.91 / 1; object-fit: cover; background: var(--line); border-bottom: 1px solid var(--line); }
+.card-body { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; }
+.domain { font-size: 13px; color: var(--muted); }
+.card-title { font-weight: 600; }
+.desc { font-size: 14px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.when { display: inline-block; margin-top: 8px; font-size: 13px; color: var(--muted); text-decoration: none; }
+.when:hover { text-decoration: underline; }
+
+footer { text-align: center; font-size: 14px; color: var(--muted); padding: 16px 16px 40px; }
+footer p { margin: 6px 0; }
+footer a { color: var(--muted); }
 footer .made { font-size: 12px; }
+
+hr.wide { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 .river { list-style: none; margin: 0; padding: 0; }
-.river li { display: flex; gap: 12px; padding: 8px 0; border-bottom: 1px dotted #999; }
-.river .when { flex: none; width: 3.2em; color: #666; font-size: 14px; padding-top: 2px; text-align: right; }
+.river li { display: flex; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.river .when { flex: none; width: 3em; margin: 2px 0 0; text-align: right; }
 .river div { min-width: 0; overflow-wrap: anywhere; }
-.river a { font-weight: bold; }
-.src { display: block; font-size: 13px; color: #666; text-transform: uppercase; }
-.summary { margin: 4px 0 0; font-size: 14px; color: #333; }
-.inbox .comment { color: #d00; }
+.river a { font-weight: 600; color: var(--text); text-decoration: none; }
+.river a:hover { text-decoration: underline; }
+.src { display: block; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.3px; }
+.summary { margin: 4px 0 0; font-size: 14px; color: var(--muted); }
+.inbox .comment { margin: 4px 0 0; font-size: 14px; }
 .sources h2 { font-size: 18px; }
 .sources ul { padding-left: 20px; font-size: 14px; }
 .sources li { margin: 3px 0; }
-.sources li.failed { color: #d00; }
-.dim { color: #666; }
-.tag { font-size: 11px; border: 1px solid currentColor; padding: 0 3px; }
-code { background: #f2f2f2; padding: 0 3px; }
-@media (max-width: 720px) {
-  .columns { grid-template-columns: 1fr; }
-  .col { padding: 0; }
-  .col + .col { border-left: 0; }
-  hr { width: 40%; }
-}
+.sources li.failed { color: #d33; }
+.tag { font-size: 11px; border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; }
+
+/* In-browser posting (inbox.html, signed in) */
+.river li { position: relative; }
+.river li.new { box-shadow: inset 3px 0 0 var(--accent); padding-left: 8px; }
+.fp-new { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--accent); }
+button { font: inherit; font-size: 14px; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--text); cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--muted); }
+button:disabled { opacity: 0.6; cursor: default; }
+button.fp-primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.fp-quote { flex: none; align-self: flex-start; padding: 4px 12px; font-size: 13px; }
+.fp-dialog { width: min(560px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: 16px; padding: 20px; background: var(--bg); color: var(--text); }
+.fp-dialog::backdrop { background: rgb(0 0 0 / 0.45); }
+.fp-dialog form { display: flex; flex-direction: column; gap: 12px; }
+.fp-dialog h2 { margin: 0; font-size: 20px; }
+.fp-dialog p { margin: 0; }
+.fp-dialog label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; font-weight: 600; }
+.fp-dialog input, .fp-dialog textarea { font: inherit; font-weight: normal; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); }
+.fp-dialog textarea { font-size: 18px; resize: vertical; }
+.fp-dialog .card img { max-height: 220px; }
+.fp-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.fp-note { font-size: 13px; color: var(--muted); }
+.fp-error { color: #d33; font-size: 14px; }
+.fp-error:empty { display: none; }
+.fp-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: calc(100vw - 32px); padding: 10px 16px; border-radius: 10px; background: var(--text); color: var(--bg); font-size: 14px; z-index: 10; }
+.fp-toast.error { background: #d33; color: #fff; }
 `;

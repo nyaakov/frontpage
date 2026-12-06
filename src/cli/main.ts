@@ -4,10 +4,11 @@ import { APP_NAME, OpError } from '../core/index.ts';
 import * as cmd from './commands.ts';
 import { c, parseArgs, str } from './ui.ts';
 
-const HELP = `${c.bold(APP_NAME)}: a self-hosted, Drudge-style front page built from RSS
+const HELP = `${c.bold(APP_NAME)}: a self-hosted front page of links with your take, built from RSS
 
 ${c.bold('Set up')}
-  init [dir]                      Create a new site (asks for a title and starter sources)
+  init [dir]                      Create a new site (asks for a title)
+      --starters                    Also follow a few general news sources
   config [key] [value]            Show or change settings (title, tagline, author, ...)
 
 ${c.bold('Sources')}
@@ -21,15 +22,12 @@ ${c.bold('Sources')}
 ${c.bold('Curating')}
   inbox                           Fetch your sources and list the latest stories
       --source <text>  --search <text>  --limit <n>  --cached
-  pick <#|url>                    Put a story on the front page (# is an inbox number)
-      --headline <text>  --comment <text>  --slot <top|lead|left|middle|right|auto>
-      --red  --image <url>  --position <first|last|n>  --yes (skip questions)
-  picks                           Show the front page, with each pick's id
-  edit <id|url>                   Change a pick (asks, or use the same flags as pick;
-                                    "" clears a field; --no-red removes red)
-  move <id|url> [slot]            Move a pick to another slot or position
-      --position <first|last|n>
-  unpick <id|url>... | --all      Take stories off the front page
+  pick <#|url>                    Post a page to your front page, with your take above it
+      --comment <text>  --title <text>  --image <url>  --yes (skip questions)
+  picks                           Show your posts, newest first, with each one's id
+  edit <id|url>                   Change a post (asks, or use --comment, --title,
+                                    --description, --image; "" clears a field)
+  unpick <id|url>... | --all      Take posts off the front page
 
 ${c.bold('Publishing')}
   build                           Fetch sources and build the static site into _site/
@@ -41,7 +39,7 @@ ${c.bold('Publishing')}
 
 Global: --dir <path> (site folder, default: current folder)`;
 
-const BOOLEANS = new Set(['force', 'red', 'yes', 'cached', 'all', 'help', 'empty']);
+const BOOLEANS = new Set(['force', 'yes', 'cached', 'all', 'help', 'empty', 'starters']);
 const ALIASES = { m: 'message', y: 'yes', h: 'help', n: 'limit' };
 
 async function main() {
@@ -66,7 +64,6 @@ async function main() {
     pick: cmd.pick,
     picks: cmd.picks,
     edit: cmd.edit,
-    move: cmd.move,
     unpick: cmd.unpick,
     build: cmd.build,
     preview: cmd.preview,

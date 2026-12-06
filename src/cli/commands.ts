@@ -6,9 +6,9 @@ import { fileURLToPath } from 'node:url';
 import { aggregate } from '../builder/aggregate.ts';
 import { build as buildSite } from '../builder/build.ts';
 import {
-  addFollow, addPick, APP_NAME, APP_URL, fetchPageMeta, findPick, getSiteValue, hostOf, movePick, newProject, normalizeUrl,
-  OpError, parseOpml, parseSlot, PROJECT_FILE, removeFollows, removePicks, renameFollow, resolveFeed, setSiteValue, SITE_KEYS,
-  updatePick, type Inbox, type NewPick, type Pick, type PickPatch, type Position, type Slot,
+  addFollow, addPick, APP_NAME, APP_URL, fetchPageMeta, findPick, getSiteValue, hostOf, mergeProjects, newProject, normalizeUrl,
+  OpError, parseOpml, parseProject, PROJECT_FILE, removeFollows, removePicks, renameFollow, resolveFeed, setSiteValue, SITE_KEYS,
+  truncate, updatePick, type Inbox, type NewPick, type Pick, type PickPatch,
 } from '../core/index.ts';
 import { loadInboxCache, loadProject, projectFile, saveInboxCache, saveProject } from '../node/store.ts';
 import { ago, ask, c, confirm, fit, interactive, str, type Args } from './ui.ts';
@@ -25,16 +25,9 @@ const STARTER_SOURCES = [
 ];
 
 const usage = (text: string) => new OpError(`Usage: ${APP_NAME} ${text}`);
-const headlineOf = (p: Pick) => p.headline || p.title || p.url;
+/** One-line label for a pick in listings and messages. */
+const labelOf = (p: Pick) => p.comment || p.title || p.url;
 const errMsg = (err: unknown) => (err instanceof Error ? (err.name === 'TimeoutError' ? 'Timed out' : err.message) : String(err));
-
-function parsePosition(v: string | boolean | undefined): Position | undefined {
-  if (v === undefined || v === false) return undefined;
-  if (v === 'first' || v === 'last') return v;
-  const n = Number(v);
-  if (Number.isInteger(n) && n >= 1) return n;
-  throw new OpError('--position must be first, last or a number (1 = top of the slot)');
-}
 
 /** A string flag where "" means "clear this field". */
 const field = (v: string | boolean | undefined): string | null | undefined => (typeof v === 'string' ? v.trim() || null : undefined);
@@ -52,7 +45,8 @@ export async function init(dirFlag: string, { positional, flags }: Args) {
   const title = str(flags.title) ?? (ask_ ? await ask('Front page title', 'THE FRONT PAGE') : 'THE FRONT PAGE');
   const tagline = str(flags.tagline) ?? (ask_ ? await ask('Tagline (optional)') : '');
   const author = str(flags.author) ?? (ask_ ? await ask('Your name (optional)') : '');
-  const starters = flags.empty ? false : ask_ ? await confirm('Start with a few general news sources?', true) : true;
+  // Starter sources are opt-in: only added on an explicit "y" or --starters.
+  const starters = flags.starters ? true : flags.empty || !ask_ ? false : await confirm('Start with a few general news sources?', false);
 
   const data = newProject({ title, tagline, author });
   if (starters) data.follows = STARTER_SOURCES.map((s) => ({ ...s }));
@@ -253,23 +247,11 @@ export async function inbox(dir: string, { flags }: Args) {
   if (rows.length) console.log(`Pick one with: ${c.bold(`${APP_NAME} pick <number>`)}`);
 }
 
-/** Asks for a slot until the answer is valid. */
-async function askSlot(fallback: string): Promise<Slot | undefined> {
-  for (;;) {
-    try {
-      return parseSlot(await ask('Where? top, lead, left, middle, right or auto', fallback));
-    } catch (err) {
-      console.log(c.red(errMsg(err)));
-    }
-  }
-}
-
 export async function pick(dir: string, { positional, flags }: Args) {
   const ref = positional[0];
-  if (!ref) throw usage('pick <inbox #|url> [--headline ..] [--comment ..] [--slot ..] [--red]');
+  if (!ref) throw usage('pick <inbox #|url> [--comment ..]');
   const { data } = loadProject(dir);
   let story: NewPick;
-  let suggestedImage = '';
 
   if (/^\d+$/.test(ref)) {
     const box = loadInboxCache(dir);
@@ -277,35 +259,40 @@ export async function pick(dir: string, { positional, flags }: Args) {
     const it = box.items[Number(ref) - 1];
     if (!it) throw new OpError(`There is no inbox story #${ref}. Run "${APP_NAME} inbox" to see the list.`);
     if (!it.link) throw new OpError('That story has no link to point to.');
-    story = { url: it.link, title: it.curator?.originalTitle || it.title || undefined, source: it.feedTitle, sourceUrl: it.feedUrl };
+    story = {
+      url: it.link,
+      title: it.curator?.originalTitle || it.title || undefined,
+      description: it.curator ? undefined : truncate(it.summary, 300) || undefined,
+      image: it.image,
+      source: it.feedTitle,
+      sourceUrl: it.feedUrl,
+    };
   } else {
     const url = normalizeUrl(ref);
     if (!url) throw new OpError(`"${ref}" is not a valid URL or inbox number`);
     story = { url, source: hostOf(url) };
-    try {
-      const meta = await fetchPageMeta(url, { userAgent: USER_AGENT });
-      story.title = meta.title || undefined;
-      story.source = meta.siteName || story.source;
-      suggestedImage = meta.image;
-    } catch (err) {
-      console.log(c.yellow(`Couldn't read the page's title (${errMsg(err)}); continuing without it.`));
-    }
+  }
+
+  // The preview card is saved now, so the page still looks right if the site later changes or goes down.
+  try {
+    const meta = await fetchPageMeta(story.url, { userAgent: USER_AGENT });
+    story.title = meta.title || story.title;
+    story.description = meta.description || story.description;
+    story.image = meta.image || story.image;
+    if (meta.siteName) story.source = meta.siteName;
+  } catch (err) {
+    console.log(c.yellow(`Couldn't read the page's preview (${errMsg(err)}); using what the feed provides.`));
   }
   if (str(flags.title)) story.title = str(flags.title);
+  if (str(flags.image)) story.image = str(flags.image);
 
   const prompts = interactive() && !flags.yes;
   if (prompts) console.log(`\n${c.bold(story.title ?? story.url)}\n${c.dim(story.url)}\n`);
+  const comment = str(flags.comment) ?? (prompts ? await ask('Your take (Enter to post just the link)') : '');
 
-  const headline = str(flags.headline) ?? (prompts ? await ask('Your headline (Enter keeps the original)') : '');
-  const comment = str(flags.comment) ?? (prompts ? await ask('Your comment (optional)') : '');
-  const slot = flags.slot !== undefined ? parseSlot(String(flags.slot)) : prompts ? await askSlot('auto') : undefined;
-  const red = typeof flags.red === 'boolean' ? flags.red : prompts ? await confirm('Red headline?', false) : false;
-  let image = str(flags.image) ?? '';
-  if (!image && slot === 'lead' && suggestedImage && prompts && (await confirm('Show the story\'s image above it?', true))) image = suggestedImage;
-
-  const added = addPick(data, { ...story, headline: headline || undefined, comment: comment || undefined, slot, red, image: image || undefined }, parsePosition(flags.position));
+  const added = addPick(data, { ...story, comment: comment || undefined });
   saveProject(dir, data);
-  console.log(`${c.green('✓')} Pick ${c.cyan(added.id)} in ${c.bold(added.slot ?? 'auto')}: ${added.red ? c.red(headlineOf(added)) : c.bold(headlineOf(added))}`);
+  console.log(`${c.green('✓')} Posted ${c.cyan(added.id)}: ${c.bold(labelOf(added))}`);
   console.log(c.dim(`Run "${APP_NAME} preview" to see it, "${APP_NAME} publish" to put it live.`));
 }
 
@@ -315,68 +302,38 @@ export function picks(dir: string) {
     console.log(`Your front page is empty. Run "${APP_NAME} inbox", then "${APP_NAME} pick <number>".`);
     return;
   }
-  const labels: Record<string, string> = {
-    top: 'TOP', lead: 'LEAD', left: 'LEFT COLUMN', middle: 'MIDDLE COLUMN', right: 'RIGHT COLUMN', auto: 'AUTO (fills the shortest column)',
-  };
-  let current: string | null = null;
-  data.picks.forEach((p) => {
-    const group = p.slot ?? 'auto';
-    if (group !== current) {
-      console.log(`${current === null ? '' : '\n'}${c.dim(labels[group])}`);
-      current = group;
-    }
-    const head = p.red ? c.red(headlineOf(p)) : c.bold(headlineOf(p));
-    console.log(fit(`  ${c.cyan(p.id.padEnd(4))} ${head}${p.image ? c.dim(' [image]') : ''}`, (process.stdout.columns || 120) + 20));
-    if (p.comment) console.log(fit(`       ${c.dim('“' + p.comment + '”')}`, (process.stdout.columns || 120) + 10));
-  });
+  const width = (process.stdout.columns || 120) + 20;
+  for (const p of data.picks) {
+    console.log(fit(`  ${c.cyan(p.id.padEnd(4))} ${p.comment ? c.bold(p.comment) : c.dim('(no comment)')}`, width));
+    console.log(fit(`       ${c.dim(`${p.title ? p.title + ' — ' : ''}${hostOf(p.url)}`)}`, width));
+  }
 }
 
 export async function edit(dir: string, { positional, flags }: Args) {
   const ref = positional[0];
-  if (!ref) throw usage('edit <id|url> [--headline ..] [--comment ..] [--slot ..] [--red|--no-red] [--image ..]');
+  if (!ref) throw usage('edit <id|url> [--comment ..] [--title ..] [--description ..] [--image ..]');
   const { data } = loadProject(dir);
   const current = data.picks[findPick(data, ref)];
 
   const patch: PickPatch = {
-    headline: field(flags.headline),
-    title: field(flags.title),
     comment: field(flags.comment),
+    title: field(flags.title),
+    description: field(flags.description),
     image: field(flags.image),
     source: field(flags.source),
-    red: typeof flags.red === 'boolean' ? flags.red : undefined,
-    slot: flags.slot !== undefined ? (parseSlot(String(flags.slot)) ?? null) : undefined,
   };
   const noFlags = Object.values(patch).every((v) => v === undefined);
 
   if (noFlags) {
-    if (!interactive()) throw new OpError('Nothing to change. Pass --headline, --comment, --slot, --red/--no-red or --image.');
-    console.log(`\n${c.bold(headlineOf(current))}\n${c.dim(current.url)}\n${c.dim('Enter keeps the current value; "-" clears it.')}\n`);
-    const answer = async (q: string, v: string | undefined) => {
-      const a = await ask(q, v ?? '');
-      return a === '-' ? null : a === (v ?? '') ? undefined : a;
-    };
-    patch.headline = await answer('Headline', current.headline);
-    patch.comment = await answer('Comment', current.comment);
-    const slot = await askSlot(current.slot ?? 'auto');
-    if (slot !== current.slot) patch.slot = slot ?? null;
-    patch.red = await confirm('Red headline?', !!current.red);
+    if (!interactive()) throw new OpError('Nothing to change. Pass --comment, --title, --description or --image.');
+    console.log(`\n${c.bold(current.title ?? current.url)}\n${c.dim(current.url)}\n${c.dim('Enter keeps the current value; "-" clears it.')}\n`);
+    const a = await ask('Your take', current.comment ?? '');
+    patch.comment = a === '-' ? null : a === (current.comment ?? '') ? undefined : a;
   }
 
   const updated = updatePick(data, ref, patch);
   saveProject(dir, data);
-  console.log(`${c.green('✓')} Pick ${c.cyan(updated.id)} updated: ${updated.red ? c.red(headlineOf(updated)) : c.bold(headlineOf(updated))}`);
-}
-
-export function move(dir: string, { positional, flags }: Args) {
-  const [ref, slotArg] = positional;
-  const position = parsePosition(flags.position);
-  if (!ref || (slotArg === undefined && position === undefined)) throw usage('move <id|url> [slot] [--position first|last|n]');
-  const { data } = loadProject(dir);
-  const slot = slotArg === undefined ? undefined : (parseSlot(slotArg) ?? null);
-  const moved = movePick(data, ref, slot, position);
-  saveProject(dir, data);
-  const place = data.picks.filter((p) => p.slot === moved.slot).findIndex((p) => p.id === moved.id) + 1;
-  console.log(`${c.green('✓')} ${c.cyan(moved.id)} is now #${place} in ${c.bold(moved.slot ?? 'auto')}: ${headlineOf(moved)}`);
+  console.log(`${c.green('✓')} Pick ${c.cyan(updated.id)} updated: ${c.bold(labelOf(updated))}`);
 }
 
 export async function unpick(dir: string, { positional, flags }: Args) {
@@ -392,7 +349,7 @@ export async function unpick(dir: string, { positional, flags }: Args) {
   if (!positional.length) throw usage('unpick <id|url>... | --all');
   const removed = removePicks(data, positional);
   saveProject(dir, data);
-  for (const p of removed) console.log(`${c.green('✓')} Removed: ${headlineOf(p)}`);
+  for (const p of removed) console.log(`${c.green('✓')} Removed: ${labelOf(p)}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -422,7 +379,7 @@ export async function build(dir: string, { flags }: Args) {
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json',
-  '.xml': 'application/rss+xml; charset=utf-8', '.opml': 'text/xml; charset=utf-8',
+  '.xml': 'application/rss+xml; charset=utf-8', '.opml': 'text/xml; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
 };
 
 export async function preview(dir: string, { flags }: Args) {
@@ -448,6 +405,40 @@ function git(dir: string, args: string[], inherit = false) {
   return spawnSync('git', args, { cwd: dir, encoding: 'utf8', stdio: inherit ? 'inherit' : 'pipe' });
 }
 
+/**
+ * Brings in commits made on GitHub (e.g. posts from the site's inbox). frontpage.json is merged
+ * entry by entry, so posts and edits from both sides are kept even when git would see a conflict.
+ */
+function syncFromGitHub(dir: string) {
+  const ahead = Number(git(dir, ['rev-list', '--count', '@{u}..HEAD']).stdout.trim() || 0);
+  if (!ahead) {
+    if (git(dir, ['merge', '--ff-only', '--quiet', '@{u}']).status !== 0) {
+      throw new OpError('Couldn\'t bring in changes from GitHub (git merge --ff-only failed). Check "git status".');
+    }
+    console.log(`${c.green('✓')} Brought in changes made on GitHub`);
+    return;
+  }
+  const show = (rev: string) => {
+    const r = git(dir, ['show', `${rev}:${PROJECT_FILE}`]);
+    return r.status === 0 ? parseProject(r.stdout).data : null;
+  };
+  const base = show(git(dir, ['merge-base', 'HEAD', '@{u}']).stdout.trim());
+  const ours = show('HEAD');
+  const theirs = show('@{u}');
+  git(dir, ['merge', '--no-ff', '--no-commit', '@{u}']); // conflicts in frontpage.json are resolved below
+  if (base && ours && theirs) {
+    saveProject(dir, mergeProjects(base, ours, theirs));
+    git(dir, ['add', '--', PROJECT_FILE]);
+  }
+  const conflicts = git(dir, ['diff', '--name-only', '--diff-filter=U']).stdout.trim();
+  if (conflicts) {
+    git(dir, ['merge', '--abort']);
+    throw new OpError(`Your site changed on GitHub and these files conflict:\n${conflicts}\nResolve them with git, then publish again.`);
+  }
+  if (git(dir, ['commit', '--no-edit', '--quiet']).status !== 0) throw new OpError('Committing the merge with GitHub failed. Check "git status".');
+  console.log(`${c.green('✓')} Merged in changes made on GitHub`);
+}
+
 export function publish(dir: string, { flags }: Args) {
   loadProject(dir); // fail early on a missing or broken project file
   if (git(dir, ['rev-parse', '--is-inside-work-tree']).status !== 0) {
@@ -462,9 +453,16 @@ export function publish(dir: string, { flags }: Args) {
     if (git(dir, ['commit', '-m', message, '--', ...files], true).status !== 0) throw new OpError('git commit failed (see above)');
   }
 
+  // Posts can also be made from the site itself, which commits straight to GitHub. Bring those
+  // in first, or the push would be rejected.
+  const hasUpstream = git(dir, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']).status === 0;
+  if (hasUpstream) {
+    if (git(dir, ['fetch', '--quiet']).status !== 0) throw new OpError('git fetch failed: check your connection and GitHub access');
+    if (Number(git(dir, ['rev-list', '--count', 'HEAD..@{u}']).stdout.trim() || 0)) syncFromGitHub(dir);
+  }
+
   // Push whenever there is something GitHub doesn't have yet, including commits left over
   // from an earlier publish whose push failed.
-  const hasUpstream = git(dir, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']).status === 0;
   const hasCommits = git(dir, ['rev-parse', '--verify', '--quiet', 'HEAD']).status === 0;
   const ahead = hasUpstream ? Number(git(dir, ['rev-list', '--count', '@{u}..HEAD']).stdout.trim() || 0) : hasCommits ? 1 : 0;
   if (!ahead) {
