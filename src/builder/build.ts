@@ -7,7 +7,7 @@ import { loadProject, saveInboxCache } from '../node/store.ts';
 import { aggregate } from './aggregate.ts';
 import { deflateSync } from 'node:zlib';
 import {
-  renderArchive, renderFront, renderIconSvg, renderInbox, renderManifest, renderOpml, renderPicksFeed, renderPost, STYLES, type Publishing,
+  renderArchive, renderFollow, renderFront, renderIconSvg, renderSources, renderInbox, renderManifest, renderOpml, renderPicksFeed, renderPost, STYLES, type Publishing,
 } from './render.ts';
 
 export type BuildOptions = {
@@ -38,13 +38,16 @@ export async function build(opts: BuildOptions): Promise<BuildResult> {
     'index.html': renderFront(site, shown, inbox.generated, pub),
     'inbox.html': renderInbox(site, inbox, pub),
     'archive.html': renderArchive(site, shown, inbox.generated, pub),
+    'sources.html': renderSources(site, inbox, pub),
+    'follow.html': renderFollow(site, baseUrl, inbox.generated, pub),
     'post.html': renderPost(site, pub),
     'manifest.webmanifest': renderManifest(site),
     'icon.svg': renderIconSvg(site),
     'icon-192.png': solidPng(192, ACCENT),
     'icon-512.png': solidPng(512, ACCENT),
     'inbox.json': JSON.stringify(inbox),
-    'picks.json': JSON.stringify({ generated: inbox.generated, picks }),
+    // With the previews filled in above, so pages updating live from frontpage.json keep them.
+    'picks.json': JSON.stringify({ generated: inbox.generated, picks: shown }),
     'feed.xml': renderPicksFeed(site, shown, inbox.generated, baseUrl),
     'follows.opml': renderOpml(site, inbox.feeds, inbox.generated),
     'style.css': STYLES,

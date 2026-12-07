@@ -1,6 +1,7 @@
 import {
   APP_NAME, APP_URL, escapeXml, h, hostOf, NS, NS_PREFIX, truncate, type FeedStatus, type Inbox, type Pick, type Safe,
 } from '../core/index.ts';
+import { archivePostsHtml, frontPostsHtml } from '../core/view.ts';
 import type { SiteConfig } from '../core/index.ts';
 
 // ---------------------------------------------------------------------------
@@ -24,9 +25,8 @@ function page(config: SiteConfig, opts: PageOpts, body: Safe): string {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="generator" content="${APP_NAME}">
 ${opts.refresh && config.refreshMinutes > 0
-  // The editor reloads the page itself, so it can wait while the curator is editing.
-  ? h`<meta name="fp-refresh" content="${config.refreshMinutes * 60}">
-<noscript><meta http-equiv="refresh" content="${config.refreshMinutes * 60}"></noscript>`
+  // With JavaScript the editor checks for new posts itself (every minute, no reload); this is the fallback.
+  ? h`<noscript><meta http-equiv="refresh" content="${config.refreshMinutes * 60}"></noscript>`
   : ''}
 <title>${opts.title}</title>
 ${config.tagline ? h`<meta name="description" content="${config.tagline}">` : ''}
@@ -62,14 +62,14 @@ function topNav(current: string): Safe {
     ${link('inbox.html', 'Inbox', 'inbox')}
     ${link('archive.html', 'Archive', 'archive')}
     ${link('post.html', 'Post', 'compose')}
-    <a href="follows.opml">Sources</a>
-    <a href="feed.xml">RSS</a>
+    ${link('sources.html', 'Sources', 'sources')}
+    ${link('follow.html', 'Follow', 'follow')}
   </div>
   <a href="#" id="fp-signin" class="signin">Curator sign-in</a>
 </nav>`;
 }
 
-function footer(config: SiteConfig, generated: string, _here: 'front' | 'inbox' | 'post' | 'archive'): Safe {
+function footer(config: SiteConfig, generated: string, _here: 'front' | 'inbox' | 'post' | 'archive' | 'sources' | 'follow'): Safe {
   return h`<footer>
   ${generated ? h`<p>Updated ${fmtUpdated(generated)}${config.author ? h` · Edited by ${config.author}` : ''}</p>` : ''}
   <p class="made">Made with <a href="${APP_URL}">${APP_NAME}</a></p>
@@ -80,30 +80,7 @@ function footer(config: SiteConfig, generated: string, _here: 'front' | 'inbox' 
 // Front page
 // ---------------------------------------------------------------------------
 
-const fmtDate = (iso: string) => {
-  const d = new Date(iso);
-  return Number.isFinite(d.getTime()) ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }) : '';
-};
-
-/** One post: the curator's take above a preview card of the linked page. */
-function post(p: Pick): Safe {
-  return h`<article class="post" id="${p.id}">
-  ${p.comment ? h`<p class="take">${p.comment}</p>` : ''}
-  <a class="card${p.image ? '' : ' plain'}" href="${p.url}" target="_blank" rel="noopener">
-    ${p.image ? h`<img src="${p.image}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}
-    <span class="card-body">
-      <span class="domain">${hostOf(p.url)}</span>
-      <span class="card-title">${p.title || p.url}</span>
-      ${p.description ? h`<span class="desc">${p.description}</span>` : ''}
-    </span>
-  </a>
-  ${p.added ? h`<a class="when" href="#${p.id}"><time datetime="${p.added}">${fmtDate(p.added)}</time></a>` : ''}
-</article>`;
-}
-
 export function renderFront(config: SiteConfig, allPicks: Pick[], generated: string, publishing: Publishing): string {
-  const picks = allPicks.filter((p) => !p.archived);
-  const archived = allPicks.length - picks.length;
   return page(
     config,
     { title: config.title, refresh: true, className: 'front', publishing },
@@ -112,11 +89,8 @@ export function renderFront(config: SiteConfig, allPicks: Pick[], generated: str
   <h1><a href="./">${config.title}</a></h1>
   ${config.tagline ? h`<p>${config.tagline}</p>` : ''}
 </header>
-${picks.length
-  ? h`${filterBar('Search posts')}
-<section class="timeline">${picks.map(post)}</section>`
-  : h`<p class="empty">Nothing here yet.</p>`}
-${archived ? h`<p class="more"><a href="archive.html">${archived} archived post${archived === 1 ? '' : 's'} →</a></p>` : ''}
+${filterBar('Search posts')}
+<div id="fp-posts">${frontPostsHtml(allPicks)}</div>
 </main>
 ${footer(config, generated, 'front')}`,
   );
@@ -126,34 +100,17 @@ ${footer(config, generated, 'front')}`,
 // Archive: posts taken off the front page (and the RSS feed), grouped by month
 // ---------------------------------------------------------------------------
 
-const monthOf = (iso: string | undefined) => {
-  const d = new Date(iso ?? '');
-  return Number.isFinite(d.getTime()) ? d.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' }) : 'Undated';
-};
-
 export function renderArchive(config: SiteConfig, allPicks: Pick[], generated: string, publishing: Publishing): string {
-  const picks = allPicks.filter((p) => p.archived);
-  // Grouped by the month each post was first posted, newest first (the file's order).
-  const groups = new Map<string, Pick[]>();
-  for (const p of picks) {
-    const m = monthOf(p.added);
-    groups.set(m, [...(groups.get(m) ?? []), p]);
-  }
   return page(
     config,
     { title: `Archive · ${config.title}`, className: 'archive', publishing },
     h`<main>
 <header class="masthead small">
   <h1><a href="./">${config.title}</a></h1>
-  <p>Archive: ${picks.length} post${picks.length === 1 ? '' : 's'} no longer on the front page.</p>
+  <p>Posts taken off the front page. They're kept here but left out of the RSS feed.</p>
 </header>
-${picks.length
-  ? h`${filterBar('Search the archive')}
-${[...groups].map(([month, ps]) => h`<section class="month" data-group>
-  <h2>${month}</h2>
-  <div class="timeline">${ps.map(post)}</div>
-</section>`)}`
-  : h`<p class="empty">Nothing archived yet. Archived posts leave the front page and the RSS feed, and are kept here.</p>`}
+${filterBar('Search the archive')}
+<div id="fp-posts">${archivePostsHtml(allPicks)}</div>
 </main>
 ${footer(config, generated, 'archive')}`,
   );
@@ -194,13 +151,6 @@ function filterBar(placeholder: string, sources?: [string, number][]): Safe {
 <p class="fp-count" id="fp-count" hidden></p>`;
 }
 
-function feedStatus(f: FeedStatus): Safe {
-  return h`<li class="${f.ok ? '' : 'failed'}">
-  ${f.siteUrl ? h`<a href="${f.siteUrl}" target="_blank" rel="noopener">${f.title}</a>` : f.title}
-  ${f.isCurator ? h`<span class="tag">curator</span>` : ''}
-  <span class="dim">${f.ok ? `${f.count} items` : `failed: ${f.error}`}</span>
-</li>`;
-}
 
 export function renderInbox(config: SiteConfig, inbox: Inbox, publishing: Publishing): string {
   const now = Date.parse(inbox.generated);
@@ -211,7 +161,7 @@ export function renderInbox(config: SiteConfig, inbox: Inbox, publishing: Publis
     h`<main>
 <header class="masthead small">
   <h1><a href="./">${config.title}</a></h1>
-  <p>Inbox: everything from ${inbox.feeds.length} source${inbox.feeds.length === 1 ? '' : 's'}${failed ? `, ${failed} failing` : ''}.</p>
+  <p>Inbox: everything from <a href="sources.html">${inbox.feeds.length} source${inbox.feeds.length === 1 ? '' : 's'}</a>${failed ? `, ${failed} not loading` : ''}.</p>
 </header>
 ${inbox.items.length
   ? h`${filterBar('Search the inbox', sourceCounts(inbox))}
@@ -228,13 +178,80 @@ ${inbox.items.length
 </li>`,
     )}</ol>`
   : h`<p class="empty">The inbox is empty. Add sources with <code>frontpage follow</code>.</p>`}
-<hr class="wide">
-<section class="sources">
-  <h2>Sources</h2>
-  <ul>${inbox.feeds.map(feedStatus)}</ul>
-</section>
 </main>
 ${footer(config, inbox.generated, 'inbox')}`,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Sources and Follow: readable pages for follows.opml and feed.xml, which stay as they are
+// for feed readers
+// ---------------------------------------------------------------------------
+
+function sourceRow(f: FeedStatus): Safe {
+  const site = f.siteUrl || f.url;
+  return h`<li class="source${f.ok ? '' : ' failed'}">
+  <div class="source-main">
+    <a class="source-name" href="${site}" target="_blank" rel="noopener">${f.title}</a>
+    ${f.isCurator ? h`<span class="tag">curator</span>` : ''}
+    <span class="domain">${hostOf(site)}</span>
+  </div>
+  <div class="source-meta">
+    ${f.ok
+      ? h`<a href="inbox.html?source=${encodeURIComponent(f.title)}">${f.count} ${f.count === 1 ? 'story' : 'stories'}</a>`
+      : h`<span class="error" title="${f.error ?? ''}">Not loading</span>`}
+    · <a href="${f.url}" target="_blank" rel="noopener">Feed</a>
+  </div>
+</li>`;
+}
+
+export function renderSources(config: SiteConfig, inbox: Inbox, publishing: Publishing): string {
+  const feeds = [...inbox.feeds].sort((a, b) => Number(b.ok) - Number(a.ok) || a.title.localeCompare(b.title));
+  const curators = feeds.filter((f) => f.isCurator).length;
+  return page(
+    config,
+    { title: `Sources · ${config.title}`, className: 'sources', publishing },
+    h`<main>
+<header class="masthead small">
+  <h1><a href="./">${config.title}</a></h1>
+  <p>${feeds.length} source${feeds.length === 1 ? '' : 's'}${curators ? h`, including ${curators} curator${curators === 1 ? '' : 's'}` : ''}</p>
+</header>
+${feeds.length
+  ? h`<ul class="source-list">${feeds.map(sourceRow)}</ul>
+<p class="more"><a class="chip" href="follows.opml" download>Download as OPML</a></p>
+<p class="note">Import the OPML file into any feed reader to follow all of these at once.</p>`
+  : h`<p class="empty">No sources yet.</p>`}
+</main>
+${footer(config, inbox.generated, 'sources')}`,
+  );
+}
+
+export function renderFollow(config: SiteConfig, baseUrl: string, generated: string, publishing: Publishing): string {
+  const feedUrl = baseUrl ? `${baseUrl}feed.xml` : 'feed.xml';
+  return page(
+    config,
+    { title: `Follow · ${config.title}`, className: 'follow', publishing },
+    h`<main>
+<header class="masthead small">
+  <h1><a href="./">${config.title}</a></h1>
+  <p>Get new posts in your feed reader.</p>
+</header>
+<section class="follow-box">
+  <label for="fp-feed-url">Feed address</label>
+  <div class="copy-row">
+    <input id="fp-feed-url" type="text" value="${feedUrl}" readonly>
+    <button type="button" id="fp-copy">Copy</button>
+  </div>
+  <p class="follow-buttons">
+    <a class="chip" id="fp-feedly" href="https://feedly.com/i/subscription/feed/${encodeURIComponent(feedUrl)}" target="_blank" rel="noopener">Feedly</a>
+    <a class="chip" id="fp-inoreader" href="https://www.inoreader.com/?add_feed=${encodeURIComponent(feedUrl)}" target="_blank" rel="noopener">Inoreader</a>
+    <a class="chip" id="fp-feedapp" href="feed:${feedUrl}">Open in your feed reader</a>
+  </p>
+  <p class="note">Paste the address into any RSS reader. New posts show up there with ${config.author ? h`${config.author}'s` : 'the'} take as the description. Archived posts aren't included.</p>
+  <p class="note">Use frontpage too? Run <code>frontpage follow ${baseUrl || 'this site\'s address'}</code> and these posts appear in your inbox with their takes.</p>
+</section>
+</main>
+${footer(config, generated, 'follow')}`,
   );
 }
 
@@ -417,10 +434,6 @@ hr.wide { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 .src { display: block; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.3px; }
 .summary { margin: 4px 0 0; font-size: 14px; color: var(--muted); }
 .inbox .comment { margin: 4px 0 0; font-size: 14px; }
-.sources h2 { font-size: 18px; }
-.sources ul { padding-left: 20px; font-size: 14px; }
-.sources li { margin: 3px 0; }
-.sources li.failed { color: #d33; }
 .tag { font-size: 11px; border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; }
 
 /* Post page */
@@ -473,6 +486,26 @@ hr.wide { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 .src-link { cursor: pointer; }
 .src-link:hover { color: var(--accent); text-decoration: underline; }
 .is-filtered { display: none !important; }
+
+/* Sources page */
+.source-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.source { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.source-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+.source-name { font-weight: 600; color: var(--text); text-decoration: none; }
+.source-name:hover { text-decoration: underline; }
+.source-meta { font-size: 14px; color: var(--muted); white-space: nowrap; }
+.source-meta a { color: var(--muted); }
+.source.failed .source-name { color: var(--muted); }
+.source .error { color: #d33; cursor: help; }
+.note { font-size: 14px; color: var(--muted); text-align: center; margin: 8px 0 0; }
+
+/* Follow page */
+.follow-box { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; padding: 20px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
+.follow-box label { font-size: 14px; font-weight: 600; }
+.copy-row { display: flex; gap: 8px; }
+.copy-row input { flex: 1; min-width: 0; font: inherit; font-size: 15px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); }
+.follow-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
+.follow-box .note { text-align: left; margin: 0; }
 
 /* Signed-in status in the top nav */
 .topnav .signin.on { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border: 1px solid var(--line); border-radius: 999px; color: var(--text); background: var(--surface); }

@@ -6,3 +6,4 @@ export * from './fetch.js';
 export * from './meta.js';
 export * from './project.js';
 export * from './ops.js';
+export * from './view.js';

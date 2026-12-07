@@ -1,0 +1,48 @@
+// Post markup, shared by the builder (static pages) and the browser (live updates from
+// frontpage.json), so both always draw posts the same way. Browser-safe: no Node imports.
+import { h } from './html.js';
+import { hostOf } from './text.js';
+export const fmtDate = (iso) => {
+    const d = new Date(iso);
+    return Number.isFinite(d.getTime()) ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }) : '';
+};
+export const monthOf = (iso) => {
+    const d = new Date(iso ?? '');
+    return Number.isFinite(d.getTime()) ? d.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' }) : 'Undated';
+};
+/** One post: the curator's take above a preview card of the linked page. */
+export function postHtml(p) {
+    return h `<article class="post" id="${p.id}">
+  ${p.comment ? h `<p class="take">${p.comment}</p>` : ''}
+  <a class="card${p.image ? '' : ' plain'}" href="${p.url}" target="_blank" rel="noopener">
+    ${p.image ? h `<img src="${p.image}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}
+    <span class="card-body">
+      <span class="domain">${hostOf(p.url)}</span>
+      <span class="card-title">${p.title || p.url}</span>
+      ${p.description ? h `<span class="desc">${p.description}</span>` : ''}
+    </span>
+  </a>
+  ${p.added ? h `<a class="when" href="#${p.id}"><time datetime="${p.added}">${fmtDate(p.added)}</time></a>` : ''}
+</article>`;
+}
+/** The front page's posts: everything not archived, newest first, plus a link to the archive. */
+export function frontPostsHtml(picks) {
+    const shown = picks.filter((p) => !p.archived);
+    const archived = picks.length - shown.length;
+    return h `${shown.length ? h `<section class="timeline">${shown.map(postHtml)}</section>` : h `<p class="empty">Nothing here yet.</p>`}
+${archived ? h `<p class="more"><a href="archive.html">${archived} archived post${archived === 1 ? '' : 's'} →</a></p>` : ''}`;
+}
+/** The archive's posts, grouped by the month each was posted, newest first. */
+export function archivePostsHtml(picks) {
+    const groups = new Map();
+    for (const p of picks.filter((x) => x.archived)) {
+        const m = monthOf(p.added);
+        groups.set(m, [...(groups.get(m) ?? []), p]);
+    }
+    if (!groups.size)
+        return h `<p class="empty">Nothing archived yet. Archived posts leave the front page and the RSS feed, and are kept here.</p>`;
+    return h `${[...groups].map(([month, ps]) => h `<section class="month" data-group>
+  <h2>${month}</h2>
+  <div class="timeline">${ps.map(postHtml)}</div>
+</section>`)}`;
+}

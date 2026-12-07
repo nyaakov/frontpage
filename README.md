@@ -43,7 +43,7 @@ Once signed in:
   - on **Android**, install the site (Chrome menu → *Add to Home screen*) and it appears in the **Share** menu of every app.
   - on **iPhone**, make a Shortcut that shows in the Share Sheet, accepts URLs and opens `https://<your site>/post.html?url=` followed by the Shortcut Input.
 
-Every change commits `frontpage.json` to your repo, and the site rebuilds in a minute or two. The token stays in that browser; visitors never see any of the controls.
+Every change commits `frontpage.json` to your repo and shows up right away: the front page and archive load your posts straight from the repo, so they don't wait for a rebuild. Visitors see changes within a few minutes (GitHub caches the file briefly); the RSS feed and the inbox update with the next site build. The token stays in that browser; visitors never see any of the controls.
 
 Posts made this way are merged in the next time you run `frontpage publish`, so you can use both. Until then, `frontpage picks` won't list them.
 
@@ -80,7 +80,9 @@ The front page, the archive and the inbox each have a search box that filters as
 | `inbox.html` | **The firehose**: everything from your sources, newest first |
 | `feed.xml` | Your posts as RSS, minus archived ones. Anyone can follow your front page in any RSS reader. |
 | `post.html` | **New post**: post any link once signed in; also where the bookmarklet, Android share menu and iOS Shortcuts open |
-| `follows.opml` | Your sources, so others can discover what you read |
+| `sources.html` | **Sources**: everything you follow, with story counts and which sources aren't loading |
+| `follow.html` | **Follow**: the feed address with a copy button and one-click Feedly and Inoreader links |
+| `follows.opml` | Your sources as OPML, for importing into a feed reader |
 | `inbox.json`, `picks.json` | Data the site's posting controls read |
 | `manifest.webmanifest`, `icon*` | Let the site be installed as an app (and, on Android, appear in the Share menu) |
 | `app/` | The in-browser posting code. It does nothing for visitors who aren't signed in. |

@@ -12,10 +12,11 @@ import { addPick, archivePicks, removePicks, updatePick } from '../core/ops.ts';
 import { parseProject, PROJECT_FILE, serializeProject, type ProjectData } from '../core/project.ts';
 import type { Inbox, InboxItem, Pick } from '../core/model.ts';
 import { hostOf, safeUrl, truncate } from '../core/text.ts';
+import { archivePostsHtml, frontPostsHtml } from '../core/view.ts';
 
 const KEYS = { token: 'fp.token', repo: 'fp.repo', login: 'fp.login', lastVisit: 'fp.lastVisit' };
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new';
-const REBUILD_NOTE = 'Your front page updates in a minute or two.';
+const LIVE_NOTE = "It's on your front page now. Visitors see it within a few minutes; RSS readers after the next site build.";
 
 // localStorage can be unavailable (private windows, blocked storage); pages still render.
 const store = {
@@ -125,6 +126,8 @@ async function editProject(change: (data: ProjectData) => string) {
         method: 'PUT',
         body: JSON.stringify({ message, content: toBase64(serializeProject(data)), sha: file.sha, ...(branch ? { branch } : {}) }),
       });
+      // Show the change right away instead of waiting for the site to rebuild.
+      showLive(data.picks);
       return;
     } catch (err) {
       if (err instanceof GitHubError && (err.status === 409 || err.status === 422) && attempt < 3) continue;
@@ -133,13 +136,78 @@ async function editProject(change: (data: ProjectData) => string) {
   }
 }
 
-/** Posts as the site currently has them (as of the last build). */
-async function publishedPicks(): Promise<Pick[]> {
-  try {
-    return ((await (await fetch('picks.json', { cache: 'no-store' })).json()) as { picks: Pick[] }).picks;
-  } catch {
-    return [];
+// ---------------------------------------------------------------------------
+// Live posts: pages draw posts from frontpage.json in the repo, so new posts, edits and
+// archiving show up without waiting for a rebuild. The built page is the starting point.
+// ---------------------------------------------------------------------------
+
+/** Posts as of the last build, with the previews the build filled in. */
+let built: Pick[] | null = null;
+/** Posts as they are in the repo now, once loaded. */
+let live: Pick[] | null = null;
+/** Called after posts are redrawn, to re-apply search and posting controls. */
+const afterRedraw: (() => void)[] = [];
+
+async function builtPicks(): Promise<Pick[]> {
+  if (!built) {
+    try {
+      built = ((await (await fetch('picks.json', { cache: 'no-store' })).json()) as { picks: Pick[] }).picks;
+    } catch {
+      built = [];
+    }
   }
+  return built;
+}
+
+/** The newest posts known: live from the repo if loaded, otherwise as last built. */
+async function currentPicks(): Promise<Pick[]> {
+  return live ?? builtPicks();
+}
+
+/**
+ * Reads frontpage.json from the repo. Signed in, through the GitHub API (always current);
+ * otherwise from raw.githubusercontent.com, which GitHub caches for up to about 5 minutes.
+ */
+async function fetchLivePicks(): Promise<Pick[] | null> {
+  if (!repo()) return null;
+  try {
+    let text: string;
+    if (signedIn()) {
+      const ref = branch ? `?ref=${encodeURIComponent(branch)}` : '';
+      text = fromBase64((await gh<{ content: string }>(`contents/${PROJECT_FILE}${ref}`)).content);
+    } else {
+      const res = await fetch(`https://raw.githubusercontent.com/${repo()}/${branch || 'HEAD'}/${PROJECT_FILE}`, { cache: 'no-store' });
+      if (!res.ok) return null;
+      text = await res.text();
+    }
+    return parseProject(text).data.picks;
+  } catch {
+    return null;
+  }
+}
+
+/** Redraws the page's posts from `picks`, keeping previews the build filled in for posts it knows. */
+function showLive(picks: Pick[]) {
+  const before = (built ?? []).map((p) => [p.id, p] as const);
+  const known = new Map(before);
+  live = picks.map((p) => {
+    const b = known.get(p.id);
+    return b ? { ...p, image: p.image ?? b.image, description: p.description ?? b.description, title: p.title ?? b.title } : p;
+  });
+  const container = document.getElementById('fp-posts');
+  const kind = document.body.className;
+  if (!container || (kind !== 'front' && kind !== 'archive')) return;
+  const html = (kind === 'front' ? frontPostsHtml(live) : archivePostsHtml(live)).s;
+  if (container.innerHTML === html) return;
+  container.innerHTML = html;
+  for (const fn of afterRedraw) fn();
+}
+
+/** Loads the live posts and redraws if anything changed since the page was built (or last checked). */
+async function refreshLive() {
+  await builtPicks();
+  const picks = await fetchLivePicks();
+  if (picks) showLive(picks); // no-op when nothing changed
 }
 
 // ---------------------------------------------------------------------------
@@ -358,7 +426,7 @@ function markPosted(button: HTMLButtonElement) {
 async function setUpInbox(items: InboxItem[]) {
   document.querySelectorAll('.fp-quote').forEach((b) => b.remove());
   if (!signedIn()) return;
-  const posted = new Set((await publishedPicks()).map((p) => p.url));
+  const posted = new Set((await currentPicks()).map((p) => p.url));
   for (const li of document.querySelectorAll<HTMLLIElement>('.river li[data-i]')) {
     const it = items[Number(li.dataset.i)];
     if (!it?.link) continue;
@@ -380,7 +448,7 @@ async function setUpInbox(items: InboxItem[]) {
             onPosted: () => {
               close();
               markPosted(button);
-              toast(`Posted. ${REBUILD_NOTE}`);
+              toast("Posted. It's on your front page now.");
             },
           },
         ),
@@ -414,12 +482,8 @@ function editDialog(pick: Pick, article: HTMLElement) {
         updatePick(data, pick.id, { comment: comment || null });
         return `Edit post: ${truncate(pick.title || pick.url, 60)}`;
       });
-      pick.comment = comment || undefined;
-      // Show the change now; the rebuilt page will match.
-      article.querySelector('.take')?.remove();
-      if (comment) article.prepend(el('p', { class: 'take' }, comment));
       close();
-      toast(`Saved. ${REBUILD_NOTE}`);
+      toast('Saved');
     } catch (err) {
       error.textContent = errText(err);
       save.disabled = false;
@@ -434,8 +498,7 @@ async function deletePost(pick: Pick, article: HTMLElement) {
       removePicks(data, [pick.id]);
       return `Remove post: ${truncate(pick.title || pick.url, 60)}`;
     });
-    article.remove();
-    toast(`Deleted. ${REBUILD_NOTE}`);
+    toast('Deleted');
   } catch (err) {
     toast(errText(err), true);
   }
@@ -448,8 +511,7 @@ async function setArchived(pick: Pick, article: HTMLElement, archived: boolean) 
       archivePicks(data, [pick.id], archived);
       return `${archived ? 'Archive' : 'Unarchive'} post: ${truncate(pick.title || pick.url, 60)}`;
     });
-    article.remove();
-    toast(archived ? `Archived: off the front page and RSS, still in the archive. ${REBUILD_NOTE}` : `Back on the front page. ${REBUILD_NOTE}`);
+    toast(archived ? 'Archived: off the front page and RSS, kept in the archive' : 'Back on the front page');
   } catch (err) {
     toast(errText(err), true);
   }
@@ -459,7 +521,7 @@ async function setArchived(pick: Pick, article: HTMLElement, archived: boolean) 
 async function setUpPostTools(onArchivePage: boolean) {
   document.querySelectorAll('.fp-tools').forEach((t) => t.remove());
   if (!signedIn()) return;
-  const byId = new Map((await publishedPicks()).map((p) => [p.id, p]));
+  const byId = new Map((await currentPicks()).map((p) => [p.id, p]));
   for (const article of document.querySelectorAll<HTMLElement>('article.post[id]')) {
     const pick = byId.get(article.id);
     if (!pick) continue;
@@ -528,7 +590,7 @@ function setUpPost() {
             'div',
             { class: 'composer fp-done' },
             el('p', { class: 'big' }, 'Posted'),
-            el('p', {}, REBUILD_NOTE),
+            el('p', {}, LIVE_NOTE),
             el('p', {}, el('a', { href: './' }, 'Go to your front page'), ' · ', el('a', { href: 'post.html' }, 'Post another')),
           ),
         );
@@ -599,26 +661,64 @@ function setUpFilters(rowSelector: string, noun: string) {
     }
   }
   apply();
+  afterRedraw.push(apply);
+}
+
+// ---------------------------------------------------------------------------
+// follow.html
+// ---------------------------------------------------------------------------
+
+function setUpFollow() {
+  const input = document.getElementById('fp-feed-url') as HTMLInputElement | null;
+  const copy = document.getElementById('fp-copy');
+  if (!input) return;
+  // Without a configured site URL the build only knows "feed.xml"; make it a full address.
+  const feedUrl = new URL(input.value, location.href).href;
+  if (input.value !== feedUrl) {
+    input.value = feedUrl;
+    document.getElementById('fp-feedly')?.setAttribute('href', `https://feedly.com/i/subscription/feed/${encodeURIComponent(feedUrl)}`);
+    document.getElementById('fp-inoreader')?.setAttribute('href', `https://www.inoreader.com/?add_feed=${encodeURIComponent(feedUrl)}`);
+    document.getElementById('fp-feedapp')?.setAttribute('href', `feed:${feedUrl}`);
+  }
+  input.addEventListener('focus', () => input.select());
+  copy?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(feedUrl);
+      copy.textContent = 'Copied';
+    } catch {
+      input.select();
+      copy.textContent = 'Press Ctrl+C';
+    }
+    setTimeout(() => (copy.textContent = 'Copy'), 2000);
+  });
 }
 
 // ---------------------------------------------------------------------------
 // Start
 // ---------------------------------------------------------------------------
 
-/** Reloads the page every `fp-refresh` seconds, but never while a dialog is open. */
-function autoRefresh() {
-  const seconds = Number(metaContent('fp-refresh'));
-  if (!(seconds > 0)) return;
-  const due = Date.now() + seconds * 1000;
-  setInterval(() => {
-    if (Date.now() >= due && !document.querySelector('dialog[open]')) location.reload();
-  }, 15_000);
+/**
+ * Keeps the front page and archive current: checks the repo for new posts when the page opens,
+ * then every minute while the tab is visible, and whenever it comes back into view. Never
+ * while a dialog is open, so nothing moves while the curator is editing.
+ */
+function keepLive() {
+  const check = () => {
+    if (document.visibilityState === 'visible' && !document.querySelector('dialog[open]')) void refreshLive();
+  };
+  check();
+  setInterval(check, 60_000);
+  document.addEventListener('visibilitychange', check);
 }
 
 async function main() {
-  autoRefresh();
   const kind = document.body.className;
-  if (kind === 'front' || kind === 'archive') setUpFilters('article.post', 'posts');
+  if (kind === 'front' || kind === 'archive') {
+    setUpFilters('article.post', 'posts');
+    afterRedraw.push(() => void setUpPostTools(kind === 'archive'));
+    keepLive();
+  }
+  if (kind === 'follow') setUpFollow();
   if (kind === 'inbox') setUpFilters('.river li[data-i]', 'stories');
   let items: InboxItem[] = [];
   if (kind === 'inbox') {
@@ -650,9 +750,14 @@ async function main() {
     else if (kind === 'front' || kind === 'archive') void setUpPostTools(kind === 'archive');
     else if (kind === 'compose') setUpPost();
   };
+  // After signing in, read posts through the API, which is never cached.
+  const onSignIn = () => {
+    refresh();
+    if (kind === 'front' || kind === 'archive') void refreshLive();
+  };
   link?.addEventListener('click', (e) => {
     e.preventDefault();
-    signIn(refresh);
+    signIn(onSignIn);
   });
   refresh();
 }

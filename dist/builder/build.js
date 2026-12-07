@@ -6,7 +6,7 @@ import { APP_NAME, APP_URL, fetchPageMeta } from '../core/index.js';
 import { loadProject, saveInboxCache } from '../node/store.js';
 import { aggregate } from './aggregate.js';
 import { deflateSync } from 'node:zlib';
-import { renderArchive, renderFront, renderIconSvg, renderInbox, renderManifest, renderOpml, renderPicksFeed, renderPost, STYLES, } from './render.js';
+import { renderArchive, renderFollow, renderFront, renderIconSvg, renderSources, renderInbox, renderManifest, renderOpml, renderPicksFeed, renderPost, STYLES, } from './render.js';
 const USER_AGENT = `${APP_NAME} (+${APP_URL})`;
 /** Compiled code root (dist/). The browser editor and the core modules it imports live here. */
 const DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -25,13 +25,16 @@ export async function build(opts) {
         'index.html': renderFront(site, shown, inbox.generated, pub),
         'inbox.html': renderInbox(site, inbox, pub),
         'archive.html': renderArchive(site, shown, inbox.generated, pub),
+        'sources.html': renderSources(site, inbox, pub),
+        'follow.html': renderFollow(site, baseUrl, inbox.generated, pub),
         'post.html': renderPost(site, pub),
         'manifest.webmanifest': renderManifest(site),
         'icon.svg': renderIconSvg(site),
         'icon-192.png': solidPng(192, ACCENT),
         'icon-512.png': solidPng(512, ACCENT),
         'inbox.json': JSON.stringify(inbox),
-        'picks.json': JSON.stringify({ generated: inbox.generated, picks }),
+        // With the previews filled in above, so pages updating live from frontpage.json keep them.
+        'picks.json': JSON.stringify({ generated: inbox.generated, picks: shown }),
         'feed.xml': renderPicksFeed(site, shown, inbox.generated, baseUrl),
         'follows.opml': renderOpml(site, inbox.feeds, inbox.generated),
         'style.css': STYLES,
