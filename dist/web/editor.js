@@ -14,7 +14,7 @@ import { hostOf, safeUrl, truncate } from '../core/text.js';
 import { archivePostsHtml, frontPostsHtml } from '../core/view.js';
 const KEYS = { token: 'fp.token', repo: 'fp.repo', login: 'fp.login', lastVisit: 'fp.lastVisit', pending: 'fp.pendingSignIn' };
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new';
-const LIVE_NOTE = "It's on your front page now. Visitors see it within a few minutes; RSS readers after the next site build.";
+const LIVE_NOTE = "It's on your front page now. Visitors see it within a few minutes; RSS readers within about half an hour.";
 // localStorage can be unavailable (private windows, blocked storage); pages still render.
 const store = {
     get: (k) => {
@@ -109,12 +109,17 @@ function toBase64(s) {
  * Reads frontpage.json from GitHub, applies `change` (which returns the commit message) and
  * commits the result. If someone else committed in between, it starts over from their version.
  */
-async function editProject(change) {
+/**
+ * Commits a change to frontpage.json. Pages show it right away (they load frontpage.json live),
+ * so post changes skip the site build ("[skip ci]"); the scheduled build updates the RSS feed.
+ * Pass `rebuild` for changes that only a build can show: sources (the inbox) and the site's name.
+ */
+async function editProject(change, rebuild = false) {
     const ref = branch ? `?ref=${encodeURIComponent(branch)}` : '';
     for (let attempt = 1;; attempt++) {
         const file = await gh(`contents/${PROJECT_FILE}${ref}`);
         const { data } = parseProject(fromBase64(file.content));
-        const message = change(data);
+        const message = change(data) + (rebuild ? '' : '\n\n[skip ci]');
         try {
             await gh(`contents/${PROJECT_FILE}`, {
                 method: 'PUT',
@@ -638,7 +643,7 @@ function renameDialog() {
                 setSiteValue(data, 'title', title);
                 setSiteValue(data, 'tagline', tagline.value.trim());
                 return `Rename site: ${truncate(title, 60)}`;
-            });
+            }, true);
             close();
             toast('Saved');
         }
@@ -892,7 +897,7 @@ function followForm() {
                 // The site build finds the feed behind a website address (browsers can't read most sites).
                 const f = addFollow(data, { url });
                 return `Follow ${hostOf(f.url)}`;
-            });
+            }, true);
             toast(`Following ${hostOf(url)}. Its stories arrive with the next site build.`);
         }
         catch (err) {
@@ -911,7 +916,7 @@ async function unfollowSource(url, name) {
         await editProject((data) => {
             removeFollows(data, [url]);
             return `Unfollow ${name}`;
-        });
+        }, true);
         toast(`Unfollowed ${name}. Its stories leave the inbox with the next site build.`);
     }
     catch (err) {
@@ -937,7 +942,7 @@ function renameSourceDialog(url, current) {
             await editProject((data) => {
                 const f = renameFollow(data, url, input.value);
                 return `Rename source: ${followLabel(f)}`;
-            });
+            }, true);
             close();
             toast('Saved');
         }

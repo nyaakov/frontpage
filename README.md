@@ -50,7 +50,7 @@ Once signed in:
   - on **Android**, install the site (Chrome menu → *Add to Home screen*) and it appears in the **Share** menu of every app.
   - on **iPhone**, make a Shortcut that shows in the Share Sheet, accepts URLs and opens `https://<your site>/post.html?url=` followed by the Shortcut Input.
 
-Every change commits `frontpage.json` to your repo and shows up right away: the front page and archive load your posts straight from the repo, so they don't wait for a rebuild. Visitors see changes within a few minutes (GitHub caches the file briefly); the RSS feed and the inbox update with the next site build. The token stays in that browser; visitors never see any of the controls.
+Every change commits `frontpage.json` to your repo and shows up right away: the front page and archive load your posts straight from the repo, so they don't wait for a rebuild. Visitors see changes within a few minutes (GitHub caches the file briefly). Post changes don't start a site build (their commits say `[skip ci]`); the RSS feed catches up at the next scheduled build, within about half an hour. Following, unfollowing and renaming do start a build, since the inbox and the feed's name need one. The token stays in that browser; visitors never see any of the controls.
 
 Posts made this way are merged in the next time you run `frontpage publish`, so you can use both. Until then, `frontpage picks` won't list them.
 
