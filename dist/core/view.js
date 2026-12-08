@@ -23,6 +23,7 @@ export function postHtml(p) {
     </span>
   </a>
   ${p.added ? h `<a class="when" href="#${p.id}"><time datetime="${p.added}">${fmtDate(p.added)}</time></a>` : ''}
+  <button type="button" class="share" data-share>Share</button>
 </article>`;
 }
 /** The front page's posts: everything not archived, newest first, plus a link to the archive. */

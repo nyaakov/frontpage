@@ -27,6 +27,7 @@ export function postHtml(p: Pick): Safe {
     </span>
   </a>
   ${p.added ? h`<a class="when" href="#${p.id}"><time datetime="${p.added}">${fmtDate(p.added)}</time></a>` : ''}
+  <button type="button" class="share" data-share>Share</button>
 </article>`;
 }
 

@@ -658,8 +658,42 @@ function keepLive() {
     setInterval(check, 60_000);
     document.addEventListener('visibilitychange', check);
 }
+/**
+ * Share buttons on posts (for everyone, not just the curator): the phone's share sheet where
+ * there is one, otherwise the post's link is copied. One listener covers posts redrawn live.
+ */
+function setUpSharing() {
+    document.documentElement.classList.add('js');
+    document.addEventListener('click', async (e) => {
+        const button = e.target.closest?.('[data-share]');
+        const article = button?.closest('article.post[id]');
+        if (!article)
+            return;
+        const url = `${location.origin}${location.pathname}#${article.id}`;
+        const take = article.querySelector('.take')?.textContent?.trim() ?? '';
+        const title = article.querySelector('.card-title')?.textContent?.trim() ?? document.title;
+        if (navigator.share) {
+            try {
+                await navigator.share({ title, text: take || title, url });
+                return;
+            }
+            catch (err) {
+                if (err.name === 'AbortError')
+                    return; // closed the share sheet
+            }
+        }
+        try {
+            await navigator.clipboard.writeText(url);
+            toast('Link copied');
+        }
+        catch {
+            window.prompt('Copy this link:', url);
+        }
+    });
+}
 async function main() {
     const kind = document.body.className;
+    setUpSharing();
     if (kind === 'front' || kind === 'archive') {
         setUpFilters('article.post', 'posts');
         afterRedraw.push(() => void setUpPostTools(kind === 'archive'));

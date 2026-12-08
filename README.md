@@ -67,6 +67,10 @@ Posts made this way are merged in the next time you run `frontpage publish`, so 
 | `preview` | Build and serve the site locally |
 | `publish` | Commit and push your site files so GitHub rebuilds the site |
 
+## Sharing
+
+Every post has a **Share** link under it, for you and for visitors. On a phone it opens the share sheet with the post's take and a link straight to that post on your site; on a computer it copies the link.
+
 ## Search
 
 The front page, the archive and the inbox each have a search box that filters as you type. The inbox can also be filtered by source: pick one from the menu, or click a source name on any story. The search is kept in the page address, so a filtered view can be bookmarked or shared.

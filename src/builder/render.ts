@@ -418,6 +418,10 @@ code { background: var(--line); padding: 1px 4px; border-radius: 4px; font-size:
 .desc { font-size: 14px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .when { display: inline-block; margin-top: 8px; font-size: 13px; color: var(--muted); text-decoration: none; }
 .when:hover { text-decoration: underline; }
+/* Shown only once the script is running, since it needs it. */
+.share { display: none; margin: 8px 0 0 12px; padding: 0; border: 0; background: none; font: inherit; font-size: 13px; color: var(--muted); cursor: pointer; vertical-align: baseline; }
+.js .share { display: inline-block; }
+.share:hover { color: var(--text); text-decoration: underline; }
 
 footer { text-align: center; font-size: 14px; color: var(--muted); padding: 16px 16px 40px; }
 footer p { margin: 6px 0; }
