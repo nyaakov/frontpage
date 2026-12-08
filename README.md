@@ -44,6 +44,7 @@ Once signed in:
 
 - **Inbox:** each story gets a **Quote** button: add your take and post. Stories new since your last visit are marked.
 - **Front page and archive:** each post gets **Edit**, **Archive** (or **Unarchive**) and **Delete**.
+- **Sources:** follow any website, blog, YouTube channel or feed by pasting its address (the feed is found for you), and **Rename** or **Unfollow** each source. New sources' stories reach the inbox with the next site build, a minute or two later.
 - **Post** (in the menu at the top, `post.html`): post any link. That page also has:
   - a **bookmarklet** to drag to your bookmarks bar. On any page, click it to post that page, with its preview; any text you selected starts your take as a quote.
   - on **Android**, install the site (Chrome menu → *Add to Home screen*) and it appears in the **Share** menu of every app.

@@ -8,8 +8,8 @@
 //   inbox.html  Quote button on every story, and "new since your last visit" markers
 //   index.html  Edit and Delete on every post
 //   post.html   Composer for the bookmarklet, the Android share sheet and iOS Shortcuts
-import { addPick, archivePicks, removePicks, setSiteValue, updatePick } from '../core/ops.js';
-import { parseProject, PROJECT_FILE, serializeProject } from '../core/project.js';
+import { addFollow, addPick, archivePicks, removeFollows, removePicks, renameFollow, setSiteValue, updatePick } from '../core/ops.js';
+import { normalizeUrl, parseProject, PROJECT_FILE, serializeProject } from '../core/project.js';
 import { hostOf, safeUrl, truncate } from '../core/text.js';
 import { archivePostsHtml, frontPostsHtml } from '../core/view.js';
 const KEYS = { token: 'fp.token', repo: 'fp.repo', login: 'fp.login', lastVisit: 'fp.lastVisit', pending: 'fp.pendingSignIn' };
@@ -121,8 +121,7 @@ async function editProject(change) {
                 body: JSON.stringify({ message, content: toBase64(serializeProject(data)), sha: file.sha, ...(branch ? { branch } : {}) }),
             });
             // Show the change right away instead of waiting for the site to rebuild.
-            showSite(data.site);
-            showLive(data.picks);
+            applyLive(data);
             return;
         }
         catch (err) {
@@ -201,6 +200,14 @@ function showLive(picks) {
     for (const fn of afterRedraw)
         fn();
 }
+/** Page-specific updates when the repo's data is loaded or saved (e.g. the Sources list). */
+const onData = [];
+function applyLive(data) {
+    showSite(data.site);
+    showLive(data.picks);
+    for (const fn of onData)
+        fn(data);
+}
 /** Shows the site's name and tagline as they are in the repo, so renaming doesn't wait for a rebuild. */
 function showSite(site) {
     const meta = document.querySelector('meta[name="fp-title"]');
@@ -223,10 +230,8 @@ function showSite(site) {
 async function refreshLive() {
     await builtPicks();
     const data = await fetchLive();
-    if (!data)
-        return;
-    showSite(data.site);
-    showLive(data.picks); // no-op when nothing changed
+    if (data)
+        applyLive(data); // redraws only what changed
 }
 // ---------------------------------------------------------------------------
 // Sign in
@@ -819,6 +824,129 @@ function setUpFilters(rowSelector, noun) {
 // ---------------------------------------------------------------------------
 // follow.html
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// sources.html: follow, rename and unfollow
+// ---------------------------------------------------------------------------
+/** The follows as saved in the repo, once loaded, so new and removed sources show before a rebuild. */
+let liveFollows = null;
+const followLabel = (f) => f.name || f.title || hostOf(f.url);
+/** Brings the list in line with the repo: adds sources followed since the build, drops unfollowed ones. */
+function syncSources(data) {
+    liveFollows = data.follows;
+    const list = document.getElementById('fp-sources');
+    if (!list)
+        return;
+    const wanted = new Set(data.follows.map((f) => f.url));
+    for (const row of list.querySelectorAll('li[data-follow]')) {
+        if (!wanted.has(row.dataset.follow ?? ''))
+            row.remove();
+    }
+    const shown = new Set([...list.querySelectorAll('li[data-follow]')].map((row) => row.dataset.follow));
+    for (const f of data.follows.filter((x) => !shown.has(x.url))) {
+        const row = el('li', { class: 'source pending', 'data-follow': f.url }, el('div', { class: 'source-main' }, el('a', { class: 'source-name', href: f.site || f.url, target: '_blank', rel: 'noopener' }, followLabel(f)), el('span', { class: 'domain' }, hostOf(f.url))), el('div', { class: 'source-meta' }, 'Just added · stories arrive with the next site build'));
+        list.prepend(row);
+    }
+    // Renamed since the build: show the new name.
+    for (const f of data.follows) {
+        const name = list.querySelector(`li[data-follow="${CSS.escape(f.url)}"] .source-name`);
+        if (f.name && name && name.textContent !== f.name)
+            name.textContent = f.name;
+    }
+    const empty = document.getElementById('fp-sources-empty');
+    if (empty)
+        empty.hidden = data.follows.length > 0;
+    setUpSources();
+}
+/** The follow box and each source's Rename / Unfollow buttons, for the signed-in curator. */
+function setUpSources() {
+    document.querySelectorAll('.follow-form, #fp-sources .fp-tools').forEach((n) => n.remove());
+    if (!signedIn())
+        return;
+    const slot = document.getElementById('fp-follow-form');
+    if (slot)
+        slot.append(followForm());
+    for (const row of document.querySelectorAll('#fp-sources li[data-follow]')) {
+        const url = row.dataset.follow ?? '';
+        const name = () => row.querySelector('.source-name')?.textContent ?? hostOf(url);
+        const rename = el('button', { type: 'button' }, 'Rename');
+        const unfollow = el('button', { type: 'button' }, 'Unfollow');
+        rename.addEventListener('click', () => renameSourceDialog(url, name()));
+        unfollow.addEventListener('click', () => void unfollowSource(url, name()));
+        row.querySelector('.source-meta')?.append(el('span', { class: 'fp-tools' }, rename, unfollow));
+    }
+}
+function followForm() {
+    const input = el('input', { type: 'text', inputmode: 'url', placeholder: 'A website, blog, YouTube channel or feed address', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Website or feed to follow' });
+    const go = el('button', { type: 'submit', class: 'fp-primary' }, 'Follow');
+    const error = el('p', { class: 'fp-error' });
+    const form = el('form', { class: 'follow-form' }, input, go, error, el('p', { class: 'fp-note' }, 'Paste any site: its feed is found for you. Its stories show up in your inbox after the next site build, usually a minute or two.'));
+    form.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        error.textContent = '';
+        const url = normalizeUrl(input.value);
+        if (!url)
+            return void (error.textContent = 'Enter a website or feed address, like theverge.com.');
+        go.disabled = true;
+        try {
+            await editProject((data) => {
+                // The site build finds the feed behind a website address (browsers can't read most sites).
+                const f = addFollow(data, { url });
+                return `Follow ${hostOf(f.url)}`;
+            });
+            toast(`Following ${hostOf(url)}. Its stories arrive with the next site build.`);
+        }
+        catch (err) {
+            error.textContent = errText(err);
+        }
+        finally {
+            go.disabled = false;
+        }
+    });
+    return form;
+}
+async function unfollowSource(url, name) {
+    if (!confirm(`Stop following ${name}?`))
+        return;
+    try {
+        await editProject((data) => {
+            removeFollows(data, [url]);
+            return `Unfollow ${name}`;
+        });
+        toast(`Unfollowed ${name}. Its stories leave the inbox with the next site build.`);
+    }
+    catch (err) {
+        toast(errText(err), true);
+    }
+}
+function renameSourceDialog(url, current) {
+    const input = el('input', { type: 'text', maxlength: '100', autocomplete: 'off', 'aria-label': 'Source name' });
+    input.value = liveFollows?.find((f) => f.url === url)?.name ?? current;
+    const error = el('p', { class: 'fp-error' });
+    const save = el('button', { type: 'submit', class: 'fp-primary' }, 'Save');
+    const cancel = el('button', { type: 'button' }, 'Cancel');
+    const form = el('form', {}, el('h2', {}, 'Rename source'), el('label', {}, 'Name', input), el('p', { class: 'fp-note' }, 'Leave it empty to use the feed\'s own name.'), error, el('div', { class: 'fp-actions' }, cancel, save));
+    const close = modal(form);
+    input.focus();
+    input.select();
+    cancel.addEventListener('click', close);
+    form.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        save.disabled = true;
+        error.textContent = '';
+        try {
+            await editProject((data) => {
+                const f = renameFollow(data, url, input.value);
+                return `Rename source: ${followLabel(f)}`;
+            });
+            close();
+            toast('Saved');
+        }
+        catch (err) {
+            error.textContent = errText(err);
+            save.disabled = false;
+        }
+    });
+}
 function setUpFollow() {
     const input = document.getElementById('fp-feed-url');
     const copy = document.getElementById('fp-copy');
@@ -907,9 +1035,11 @@ async function main() {
     }
     // Other pages don't update live, but still show the current name.
     else
-        void fetchLive().then((data) => data && showSite(data.site));
+        void fetchLive().then((data) => data && applyLive(data));
     if (kind === 'follow')
         setUpFollow();
+    if (kind === 'sources')
+        onData.push(syncSources);
     if (kind === 'inbox')
         setUpFilters('.river li[data-i]', 'stories');
     let items = [];
@@ -940,6 +1070,8 @@ async function main() {
             }
         }
         setUpRename();
+        if (kind === 'sources')
+            setUpSources();
         if (kind === 'inbox')
             void setUpInbox(items);
         else if (kind === 'front' || kind === 'archive')

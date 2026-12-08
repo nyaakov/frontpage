@@ -154,7 +154,7 @@ ${footer(config, inbox.generated, 'inbox')}`);
 // ---------------------------------------------------------------------------
 function sourceRow(f) {
     const site = f.siteUrl || f.url;
-    return h `<li class="source${f.ok ? '' : ' failed'}">
+    return h `<li class="source${f.ok ? '' : ' failed'}" data-follow="${f.input}">
   <div class="source-main">
     <a class="source-name" href="${site}" target="_blank" rel="noopener">${f.title}</a>
     ${f.isCurator ? h `<span class="tag">curator</span>` : ''}
@@ -176,11 +176,13 @@ export function renderSources(config, inbox, publishing) {
   <h1><a href="./" data-site-title>${config.title}</a></h1>
   <p>${feeds.length} source${feeds.length === 1 ? '' : 's'}${curators ? h `, including ${curators} curator${curators === 1 ? '' : 's'}` : ''}</p>
 </header>
+<div id="fp-follow-form"></div>
+<ul class="source-list" id="fp-sources">${feeds.map(sourceRow)}</ul>
+<p class="empty" id="fp-sources-empty"${feeds.length ? h ` hidden` : ''}>No sources yet.</p>
 ${feeds.length
-        ? h `<ul class="source-list">${feeds.map(sourceRow)}</ul>
-<p class="more"><a class="chip" href="follows.opml" download>Download as OPML</a></p>
+        ? h `<p class="more"><a class="chip" href="follows.opml" download>Download as OPML</a></p>
 <p class="note">Import the OPML file into any feed reader to follow all of these at once.</p>`
-        : h `<p class="empty">No sources yet.</p>`}
+        : ''}
 </main>
 ${footer(config, inbox.generated, 'sources')}`);
 }
@@ -467,6 +469,12 @@ hr.wide { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 .source-meta a { color: var(--muted); }
 .source.failed .source-name { color: var(--muted); }
 .source .error { color: #d33; cursor: help; }
+.source.pending .source-name { color: var(--muted); }
+.source .fp-tools { margin-left: 8px; }
+.follow-form { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 4px; }
+.follow-form input { flex: 1 1 240px; min-width: 0; padding: 9px 12px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.follow-form input:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
+.follow-form .fp-error, .follow-form .fp-note { flex-basis: 100%; margin: 0; }
 .note { font-size: 14px; color: var(--muted); text-align: center; margin: 8px 0 0; }
 
 /* Follow page */
