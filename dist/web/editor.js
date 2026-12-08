@@ -376,8 +376,11 @@ function signIn(onDone) {
         error.textContent = '';
         try {
             const r = await githubPopup();
-            if (!r)
+            if (!r) {
+                // Closed without signing in. Often that's after adding this site's repo to the app on GitHub.
+                error.textContent = "Not signed in. If you just gave the app access to this site's repo, click Sign in with GitHub again.";
                 return;
+            }
             await confirmAccess(r.token, r.login);
             close();
             onDone();

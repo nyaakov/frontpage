@@ -122,7 +122,7 @@ async function callback(url: URL, env: Env): Promise<Response> {
   const state = decodeState(q.get('state') ?? '');
   if (!state) {
     // Installing the app from GitHub's own pages arrives here without our state.
-    return q.get('installation_id') ? message('Installed. You can close this window.') : new Response('Bad sign-in response', { status: 400 });
+    return q.get('installation_id') ? message('Done. Close this window and click Sign in with GitHub again.', 'setTimeout(() => window.close(), 2500);') : new Response('Bad sign-in response', { status: 400 });
   }
   const answer = (result: Result) => relay(state, result);
 
