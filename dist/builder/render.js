@@ -390,6 +390,7 @@ code { background: var(--line); padding: 1px 4px; border-radius: 4px; font-size:
 .share { display: none; margin: 8px 0 0 12px; padding: 0; border: 0; background: none; font: inherit; font-size: 13px; color: var(--muted); cursor: pointer; vertical-align: baseline; }
 .js .share { display: inline-block; }
 .share:hover { color: var(--text); text-decoration: underline; }
+.share svg { width: 13px; height: 13px; margin-right: 4px; vertical-align: -1px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 
 footer { text-align: center; font-size: 14px; color: var(--muted); padding: 16px 16px 40px; }
 footer p { margin: 6px 0; }

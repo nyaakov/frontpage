@@ -6,10 +6,10 @@ compatibility_date = "2026-11-01"
 [vars]
 # The GitHub App that sites sign in with. Its slug is the last part of its page's address,
 # github.com/apps/<slug>. Secret: npx wrangler secret put APP_CLIENT_SECRET
-APP_SLUG = ""
-APP_CLIENT_ID = ""
+APP_SLUG = "frontpage-sign-in"
+APP_CLIENT_ID = "Iv23li3BG7HJJbBgSKv6"
 # The OAuth App used only to create new sites. Secret: npx wrangler secret put OAUTH_CLIENT_SECRET
-OAUTH_CLIENT_ID = ""
+OAUTH_CLIENT_ID = "Ov23ctxOhI2UDwnUpbIn"
 # Other sites allowed to sign in besides <user>.github.io, e.g. a custom domain or "http://localhost:4000".
 ALLOWED_ORIGINS = ""
 

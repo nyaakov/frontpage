@@ -23,7 +23,7 @@ export function postHtml(p) {
     </span>
   </a>
   ${p.added ? h `<a class="when" href="#${p.id}"><time datetime="${p.added}">${fmtDate(p.added)}</time></a>` : ''}
-  <button type="button" class="share" data-share>Share</button>
+  <button type="button" class="share" data-share><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 10V2M4.5 5.5 8 2l3.5 3.5M3 9v4.5h10V9"/></svg>Share</button>
 </article>`;
 }
 /** The front page's posts: everything not archived, newest first, plus a link to the archive. */
