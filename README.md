@@ -8,6 +8,10 @@ There is no server, database or account. You never edit a config file by hand: e
 
 ## Quick start
 
+**Without the command line:** open the start page of the sign-in service (see [Running the sign-in service](#running-the-sign-in-service)), name your front page and click **Continue with GitHub**. A small GitHub window opens; new users make a free GitHub account right there. Your site is created in your account, published, and live in a minute or two.
+
+**With the command line:**
+
 ```sh
 npm install -g github:nyaakov/frontpage         # installs the `frontpage` command
 frontpage init my-frontpage
@@ -29,7 +33,9 @@ After that, run `frontpage publish` whenever you change your picks. The site reb
 
 ## Posting from your site
 
-You don't need the command line to post. On any page of your site, click **Curator sign-in** at the top right and enter:
+You don't need the command line to post. On any page of your site, click **Curator sign-in** at the top right, then **Sign in with GitHub**. A small GitHub window opens. The first time, it asks you to install the frontpage app on your site's repo (already selected); after that it opens and closes on its own. The sign-in can only reach that one repo, and only the account that owns the site can post.
+
+If the sign-in service isn't set up, the same button asks for a token instead (also available under **Use a token instead**):
 
 - **Site repo**: your site's repo as `owner/name` (filled in automatically on GitHub Pages).
 - **Token**: [create a fine-grained token](https://github.com/settings/personal-access-tokens/new) with **Repository access → Only select repositories →** your site's repo, and **Permissions → Contents → Read and write**.
@@ -46,6 +52,32 @@ Once signed in:
 Every change commits `frontpage.json` to your repo and shows up right away: the front page and archive load your posts straight from the repo, so they don't wait for a rebuild. Visitors see changes within a few minutes (GitHub caches the file briefly); the RSS feed and the inbox update with the next site build. The token stays in that browser; visitors never see any of the controls.
 
 Posts made this way are merged in the next time you run `frontpage publish`, so you can use both. Until then, `frontpage picks` won't list them.
+
+## Running the sign-in service
+
+GitHub only gives out sign-in tokens in exchange for a secret, which a static site can't keep. The `worker/` folder is a small [Cloudflare Worker](https://workers.cloudflare.com/) (free plan) that does that exchange and nothing else: it stores no tokens and no data. Its front page is the **Start your front page** page for new users. One service is enough for everyone using this copy of frontpage.
+
+**What a sign-in can touch.** Signing in on a site goes through a GitHub App that each curator installs on **their site's repo only**, with one permission: Contents, read and write. Like a fine-grained token, it can't touch any other repo. Creating a new site is the one step that needs more (making a repo and adding the build workflow), so the start page uses a separate OAuth App for that one call and revokes the token as soon as the site exists.
+
+1. Deploy it once to get its address: `cd worker`, then `npx wrangler deploy`. It prints a URL like `https://frontpage-signin.<you>.workers.dev`. Below, `<address>` means that URL.
+2. **The GitHub App** (for signing in on sites). On GitHub, open **Settings → Developer settings → GitHub Apps → New GitHub App**:
+   - **Homepage URL**: `<address>`. **Callback URL**: `<address>/callback`.
+   - Check **Request user authorization (OAuth) during installation**. Uncheck **Expire user authorization tokens**, or curators get signed out every 8 hours.
+   - **Webhook**: uncheck **Active**.
+   - **Repository permissions → Contents: Read and write**. Nothing else.
+   - **Where can this GitHub App be installed?** **Any account**.
+   - Create it, then **Generate a new client secret**. Note the **Client ID**, and the app's slug: the last part of its public page's address, `github.com/apps/<slug>`.
+3. **The OAuth App** (only for creating new sites). Open **Settings → Developer settings → OAuth Apps → New OAuth App**. Set **Homepage URL** to `<address>` and **Authorization callback URL** to `<address>/callback`. Generate a client secret and note the **Client ID**.
+4. Put `APP_SLUG`, `APP_CLIENT_ID` and `OAUTH_CLIENT_ID` in `worker/wrangler.toml`. Run `npx wrangler secret put APP_CLIENT_SECRET` and `npx wrangler secret put OAUTH_CLIENT_SECRET`, pasting each secret. Then `npx wrangler deploy` again.
+5. Set `AUTH_URL` in `src/core/model.ts` to `<address>`, run `npm run compile` and push. Every site picks it up on its next build. (To try it on one site only, set `FRONTPAGE_AUTH_URL` in that site's build instead.)
+
+The first time a curator signs in on their site, GitHub asks them to install the app with their site's repo already selected; after that, signing in is one click. Sign-in only hands a token to the signed-in person's own site (`https://<their username>.github.io`) or to the start page, so other sites can't use the service to collect tokens. Add custom domains, or `http://localhost:4000` for `frontpage preview`, to `ALLOWED_ORIGINS` in `wrangler.toml`.
+
+New sites go in `<username>.github.io` if that repo name is free, otherwise in a repo named `frontpage` (at `https://<username>.github.io/frontpage/`).
+
+## Changing the site's name
+
+Signed in on your site, click **Edit name** under the page header to change the name (shown at the top of every page and in the browser tab) and the tagline. It shows right away; the RSS feed and the installed app pick it up with the next site build. From the command line: `frontpage config title "New name"`.
 
 ## Commands
 
@@ -85,11 +117,12 @@ The front page, the archive and the inbox each have a search box that filters as
 | `feed.xml` | Your posts as RSS, minus archived ones. Anyone can follow your front page in any RSS reader. |
 | `post.html` | **New post**: post any link once signed in; also where the bookmarklet, Android share menu and iOS Shortcuts open |
 | `sources.html` | **Sources**: everything you follow, with story counts and which sources aren't loading |
+| `own.html` | **Make your own**: what frontpage is, a link to this repo, and how to get a site (the start page, or self-hosting). Every page's footer links to it. |
 | `follow.html` | **Follow**: the feed address with a copy button and one-click Feedly and Inoreader links |
 | `follows.opml` | Your sources as OPML, for importing into a feed reader |
 | `inbox.json`, `picks.json` | Data the site's posting controls read |
 | `manifest.webmanifest`, `icon*` | Let the site be installed as an app (and, on Android, appear in the Share menu) |
-| `app/` | The in-browser posting code. It does nothing for visitors who aren't signed in. |
+| `app/` | The in-browser code: live updates, sharing, and posting once signed in |
 
 **Following another curator.** Run `frontpage follow` with their site's address. Their picks appear in your inbox with their comments attached.
 
@@ -140,6 +173,7 @@ npm run compile         # compile to dist/
 | `src/node/` | Reads and writes the project on the local disk |
 | `src/cli/` | The commands |
 | `template/` | The GitHub Actions workflow and `.gitignore` that `init` adds |
+| `worker/` | The sign-in service and the start page for new sites (a Cloudflare Worker) |
 
 ## Roadmap
 

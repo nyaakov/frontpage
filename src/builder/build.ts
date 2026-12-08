@@ -7,7 +7,7 @@ import { loadProject, saveInboxCache } from '../node/store.ts';
 import { aggregate } from './aggregate.ts';
 import { deflateSync } from 'node:zlib';
 import {
-  renderArchive, renderFollow, renderFront, renderIconSvg, renderSources, renderInbox, renderManifest, renderOpml, renderPicksFeed, renderPost, STYLES, type Publishing,
+  renderArchive, renderFollow, renderOwn, renderFront, renderIconSvg, renderSources, renderInbox, renderManifest, renderOpml, renderPicksFeed, renderPost, STYLES, type Publishing,
 } from './render.ts';
 
 export type BuildOptions = {
@@ -41,6 +41,7 @@ export async function build(opts: BuildOptions): Promise<BuildResult> {
     'sources.html': renderSources(site, inbox, pub),
     'follow.html': renderFollow(site, baseUrl, inbox.generated, pub),
     'post.html': renderPost(site, pub),
+    'own.html': renderOwn(site, inbox.generated, pub),
     'manifest.webmanifest': renderManifest(site),
     'icon.svg': renderIconSvg(site),
     'icon-192.png': solidPng(192, ACCENT),

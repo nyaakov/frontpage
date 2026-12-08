@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { aggregate } from '../builder/aggregate.ts';
 import { build as buildSite } from '../builder/build.ts';
 import {
-  addFollow, addPick, APP_NAME, APP_URL, fetchPageMeta, findPick, getSiteValue, hostOf, mergeProjects, newProject, normalizeUrl,
+  addFollow, addPick, APP_NAME, APP_URL, fetchPageMeta, findPick, getSiteValue, hostOf, mergeProjects, newProject, STARTER_SOURCES, normalizeUrl,
   OpError, parseOpml, parseProject, PROJECT_FILE, removeFollows, removePicks, renameFollow, resolveFeed, setSiteValue, SITE_KEYS,
   archivePicks, truncate, updatePick, type Inbox, type NewPick, type Pick, type PickPatch,
 } from '../core/index.ts';
@@ -15,14 +15,6 @@ import { ago, ask, c, confirm, fit, interactive, str, type Args } from './ui.ts'
 
 const USER_AGENT = `${APP_NAME} (+${APP_URL})`;
 const TEMPLATE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'template');
-
-const STARTER_SOURCES = [
-  { url: 'https://hnrss.org/frontpage', title: 'Hacker News' },
-  { url: 'https://feeds.bbci.co.uk/news/world/rss.xml', title: 'BBC News: World' },
-  { url: 'https://feeds.npr.org/1001/rss.xml', title: 'NPR News' },
-  { url: 'https://www.theguardian.com/world/rss', title: 'The Guardian: World' },
-  { url: 'https://www.theverge.com/rss/index.xml', title: 'The Verge' },
-];
 
 const usage = (text: string) => new OpError(`Usage: ${APP_NAME} ${text}`);
 /** One-line label for a pick in listings and messages. */

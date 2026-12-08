@@ -1,0 +1,20 @@
+# The frontpage sign-in service. See "Running the sign-in service" in the README.
+name = "frontpage-signin"
+main = "index.ts"
+compatibility_date = "2026-11-01"
+
+[vars]
+# The GitHub App that sites sign in with. Its slug is the last part of its page's address,
+# github.com/apps/<slug>. Secret: npx wrangler secret put APP_CLIENT_SECRET
+APP_SLUG = ""
+APP_CLIENT_ID = ""
+# The OAuth App used only to create new sites. Secret: npx wrangler secret put OAUTH_CLIENT_SECRET
+OAUTH_CLIENT_ID = ""
+# Other sites allowed to sign in besides <user>.github.io, e.g. a custom domain or "http://localhost:4000".
+ALLOWED_ORIGINS = ""
+
+# The build workflow is bundled as text so new sites get the same one `frontpage init` writes.
+[[rules]]
+type = "Text"
+globs = ["**/*.yml"]
+fallthrough = true

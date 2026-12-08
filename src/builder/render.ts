@@ -1,5 +1,5 @@
 import {
-  APP_NAME, APP_URL, escapeXml, h, hostOf, NS, NS_PREFIX, truncate, type FeedStatus, type Inbox, type Pick, type Safe,
+  APP_NAME, APP_URL, AUTH_URL, escapeXml, h, hostOf, NS, NS_PREFIX, truncate, type FeedStatus, type Inbox, type Pick, type Safe,
 } from '../core/index.ts';
 import { archivePostsHtml, frontPostsHtml } from '../core/view.ts';
 import type { SiteConfig } from '../core/index.ts';
@@ -35,8 +35,10 @@ ${config.tagline ? h`<meta name="description" content="${config.tagline}">` : ''
 <link rel="stylesheet" href="style.css">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<meta name="fp-title" content="${config.title}">
 <meta name="fp-repo" content="${opts.publishing.repo}">
 <meta name="fp-branch" content="${opts.publishing.branch}">
+<meta name="fp-auth" content="${authUrl()}">
 <script type="module" src="${EDITOR_SCRIPT}"></script>
 </head>
 <body class="${opts.className}">
@@ -51,6 +53,9 @@ const fmtUpdated = (iso: string) => {
   const d = new Date(iso);
   return `${d.toUTCString().replace(' GMT', '')} UTC`;
 };
+
+/** The sign-in service's address (its front page is the start page for new sites), or ''. */
+const authUrl = () => (process.env.FRONTPAGE_AUTH_URL ?? AUTH_URL).replace(/\/+$/, '');
 
 /** Site navigation, at the top of every page. `current` is the page's body class. */
 function topNav(current: string): Safe {
@@ -69,10 +74,11 @@ function topNav(current: string): Safe {
 </nav>`;
 }
 
-function footer(config: SiteConfig, generated: string, _here: 'front' | 'inbox' | 'post' | 'archive' | 'sources' | 'follow'): Safe {
+function footer(config: SiteConfig, generated: string, here: 'front' | 'inbox' | 'post' | 'archive' | 'sources' | 'follow' | 'own'): Safe {
   return h`<footer>
   ${generated ? h`<p>Updated ${fmtUpdated(generated)}${config.author ? h` · Edited by ${config.author}` : ''}</p>` : ''}
-  <p class="made">Made with <a href="${APP_URL}">${APP_NAME}</a></p>
+  <p class="made">Made with <a href="${APP_URL}">${APP_NAME}</a>, free and open source</p>
+  ${here === 'own' ? '' : h`<p><a class="chip" href="own.html">Make your own front page</a></p>`}
 </footer>`;
 }
 
@@ -86,8 +92,8 @@ export function renderFront(config: SiteConfig, allPicks: Pick[], generated: str
     { title: config.title, refresh: true, className: 'front', publishing },
     h`<main>
 <header class="masthead">
-  <h1><a href="./">${config.title}</a></h1>
-  ${config.tagline ? h`<p>${config.tagline}</p>` : ''}
+  <h1><a href="./" data-site-title>${config.title}</a></h1>
+  <p data-site-tagline${config.tagline ? '' : h` hidden`}>${config.tagline}</p>
 </header>
 ${filterBar('Search posts')}
 <div id="fp-posts">${frontPostsHtml(allPicks)}</div>
@@ -106,7 +112,7 @@ export function renderArchive(config: SiteConfig, allPicks: Pick[], generated: s
     { title: `Archive · ${config.title}`, className: 'archive', publishing },
     h`<main>
 <header class="masthead small">
-  <h1><a href="./">${config.title}</a></h1>
+  <h1><a href="./" data-site-title>${config.title}</a></h1>
   <p>Posts taken off the front page. They're kept here but left out of the RSS feed.</p>
 </header>
 ${filterBar('Search the archive')}
@@ -160,7 +166,7 @@ export function renderInbox(config: SiteConfig, inbox: Inbox, publishing: Publis
     { title: `Inbox · ${config.title}`, className: 'inbox', publishing },
     h`<main>
 <header class="masthead small">
-  <h1><a href="./">${config.title}</a></h1>
+  <h1><a href="./" data-site-title>${config.title}</a></h1>
   <p>Inbox: everything from <a href="sources.html">${inbox.feeds.length} source${inbox.feeds.length === 1 ? '' : 's'}</a>${failed ? `, ${failed} not loading` : ''}.</p>
 </header>
 ${inbox.items.length
@@ -213,7 +219,7 @@ export function renderSources(config: SiteConfig, inbox: Inbox, publishing: Publ
     { title: `Sources · ${config.title}`, className: 'sources', publishing },
     h`<main>
 <header class="masthead small">
-  <h1><a href="./">${config.title}</a></h1>
+  <h1><a href="./" data-site-title>${config.title}</a></h1>
   <p>${feeds.length} source${feeds.length === 1 ? '' : 's'}${curators ? h`, including ${curators} curator${curators === 1 ? '' : 's'}` : ''}</p>
 </header>
 ${feeds.length
@@ -233,7 +239,7 @@ export function renderFollow(config: SiteConfig, baseUrl: string, generated: str
     { title: `Follow · ${config.title}`, className: 'follow', publishing },
     h`<main>
 <header class="masthead small">
-  <h1><a href="./">${config.title}</a></h1>
+  <h1><a href="./" data-site-title>${config.title}</a></h1>
   <p>Get new posts in your feed reader.</p>
 </header>
 <section class="follow-box">
@@ -252,6 +258,45 @@ export function renderFollow(config: SiteConfig, baseUrl: string, generated: str
 </section>
 </main>
 ${footer(config, generated, 'follow')}`,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Make your own: what frontpage is, and how to get a site like this one
+// ---------------------------------------------------------------------------
+
+export function renderOwn(config: SiteConfig, generated: string, publishing: Publishing): string {
+  const start = authUrl();
+  return page(
+    config,
+    { title: `Make your own · ${config.title}`, className: 'own', publishing },
+    h`<main>
+<header class="masthead small">
+  <h1><a href="./" data-site-title>${config.title}</a></h1>
+  <p>Make a front page like this one.</p>
+</header>
+<section class="follow-box own">
+  <h2>What this is</h2>
+  <p>This site is made with <a href="${APP_URL}">${APP_NAME}</a>, a free, open-source tool for running your own front page: the sites you follow come into an inbox, and you post the stories worth reading, each with your take on it. Visitors can read it here or follow it in any RSS reader.</p>
+  <p>Your front page is an ordinary website that you own. There's no company account, no server, no database and no ads, and nothing stops you from moving it.</p>
+  ${start ? h`<h2>The easy way</h2>
+  <p>Sign in with GitHub (or make a free account), name your front page, and it's live in a couple of minutes, hosted free on GitHub Pages in your own account. No command line.</p>
+  <p><a class="cta" href="${start}/">Start your front page</a></p>` : ''}
+  <h2>Host it yourself</h2>
+  <p>Everything runs from a command line tool. You need <a href="https://nodejs.org/">Node.js</a> 20 or newer.</p>
+  <pre><code>npm install -g github:nyaakov/frontpage
+frontpage init my-frontpage
+cd my-frontpage
+frontpage follow theverge.com     # any website; its feed is found automatically
+frontpage inbox                   # the latest stories from your sources
+frontpage pick 1                  # post one, with your take
+frontpage preview                 # see it at http://localhost:4000</code></pre>
+  <p>To put it online for free, push the folder to a GitHub repo and run <code>frontpage publish</code>: GitHub Pages builds and hosts it, and refreshes the inbox every 30 minutes. Or run <code>frontpage build</code> and upload the <code>_site</code> folder to any web host.</p>
+  <p><a class="cta" href="${APP_URL}">frontpage on GitHub</a></p>
+  <p class="note">The full instructions, and the code, are on GitHub.</p>
+</section>
+</main>
+${footer(config, generated, 'own')}`,
   );
 }
 
@@ -405,6 +450,7 @@ code { background: var(--line); padding: 1px 4px; border-radius: 4px; font-size:
 .masthead h1 a { color: var(--text); text-decoration: none; }
 .masthead p { margin: 8px 0 0; color: var(--muted); }
 .masthead.small h1 { font-size: 30px; }
+.fp-rename { margin-top: 10px; padding: 2px 10px; font-size: 12px; }
 
 .timeline { display: flex; flex-direction: column; }
 .post { padding: 20px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
@@ -510,6 +556,11 @@ hr.wide { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 .copy-row input { flex: 1; min-width: 0; font: inherit; font-size: 15px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); }
 .follow-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
 .follow-box .note { text-align: left; margin: 0; }
+.own h2 { margin: 8px 0 0; font-size: 18px; }
+.own p { margin: 0; }
+.own pre { margin: 0; padding: 12px 14px; overflow-x: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; font-size: 13px; line-height: 1.6; }
+.cta { display: inline-block; padding: 10px 18px; border-radius: 10px; background: var(--accent); color: #fff; font-weight: 600; text-decoration: none; }
+.cta:hover { filter: brightness(1.08); }
 
 /* Signed-in status in the top nav */
 .topnav .signin.on { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border: 1px solid var(--line); border-radius: 999px; color: var(--text); background: var(--surface); }

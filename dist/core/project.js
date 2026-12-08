@@ -9,6 +9,14 @@ export const DEFAULT_SITE = {
     refreshMinutes: 10,
     inbox: { perFeed: 20, maxItems: 500, maxAgeDays: 14 },
 };
+/** A few general news sources a new site can start with. */
+export const STARTER_SOURCES = [
+    { url: 'https://hnrss.org/frontpage', title: 'Hacker News' },
+    { url: 'https://feeds.bbci.co.uk/news/world/rss.xml', title: 'BBC News: World' },
+    { url: 'https://feeds.npr.org/1001/rss.xml', title: 'NPR News' },
+    { url: 'https://www.theguardian.com/world/rss', title: 'The Guardian: World' },
+    { url: 'https://www.theverge.com/rss/index.xml', title: 'The Verge' },
+];
 export function newProject(site = {}) {
     return { version: SCHEMA_VERSION, site: { ...DEFAULT_SITE, inbox: { ...DEFAULT_SITE.inbox }, ...site }, follows: [], picks: [] };
 }

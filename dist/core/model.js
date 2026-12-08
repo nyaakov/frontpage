@@ -2,6 +2,11 @@
 export const APP_NAME = 'frontpage';
 export const APP_URL = 'https://github.com/nyaakov/frontpage';
 /**
+ * The sign-in service (worker/ in this repo): signs curators in with GitHub and creates new sites.
+ * Empty until it's deployed; sites then fall back to signing in with a pasted token.
+ */
+export const AUTH_URL = '';
+/**
  * XML namespace for curator data in published feeds. A namespace URI is only an identifier;
  * it does not need to resolve. Changing it breaks compatibility between published sites.
  */

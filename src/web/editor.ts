@@ -8,13 +8,13 @@
 //   inbox.html  Quote button on every story, and "new since your last visit" markers
 //   index.html  Edit and Delete on every post
 //   post.html   Composer for the bookmarklet, the Android share sheet and iOS Shortcuts
-import { addPick, archivePicks, removePicks, updatePick } from '../core/ops.ts';
-import { parseProject, PROJECT_FILE, serializeProject, type ProjectData } from '../core/project.ts';
+import { addPick, archivePicks, removePicks, setSiteValue, updatePick } from '../core/ops.ts';
+import { parseProject, PROJECT_FILE, serializeProject, type ProjectData, type SiteConfig } from '../core/project.ts';
 import type { Inbox, InboxItem, Pick } from '../core/model.ts';
 import { hostOf, safeUrl, truncate } from '../core/text.ts';
 import { archivePostsHtml, frontPostsHtml } from '../core/view.ts';
 
-const KEYS = { token: 'fp.token', repo: 'fp.repo', login: 'fp.login', lastVisit: 'fp.lastVisit' };
+const KEYS = { token: 'fp.token', repo: 'fp.repo', login: 'fp.login', lastVisit: 'fp.lastVisit', pending: 'fp.pendingSignIn' };
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new';
 const LIVE_NOTE = "It's on your front page now. Visitors see it within a few minutes; RSS readers after the next site build.";
 
@@ -96,7 +96,7 @@ async function gh<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { message?: string };
     const hint =
-      res.status === 401 ? 'The token is invalid or expired. Sign in again (link at the bottom of the page).'
+      res.status === 401 ? 'Your sign-in is invalid or expired. Sign in again (top right of the page).'
       : res.status === 403 || res.status === 404 ? `The token can't write to ${repo()}. It needs Contents: Read and write on that repo.`
       : body.message ?? res.statusText;
     throw new GitHubError(hint, res.status);
@@ -127,6 +127,7 @@ async function editProject(change: (data: ProjectData) => string) {
         body: JSON.stringify({ message, content: toBase64(serializeProject(data)), sha: file.sha, ...(branch ? { branch } : {}) }),
       });
       // Show the change right away instead of waiting for the site to rebuild.
+      showSite(data.site);
       showLive(data.picks);
       return;
     } catch (err) {
@@ -168,7 +169,7 @@ async function currentPicks(): Promise<Pick[]> {
  * Reads frontpage.json from the repo. Signed in, through the GitHub API (always current);
  * otherwise from raw.githubusercontent.com, which GitHub caches for up to about 5 minutes.
  */
-async function fetchLivePicks(): Promise<Pick[] | null> {
+async function fetchLive(): Promise<ProjectData | null> {
   if (!repo()) return null;
   try {
     let text: string;
@@ -180,7 +181,7 @@ async function fetchLivePicks(): Promise<Pick[] | null> {
       if (!res.ok) return null;
       text = await res.text();
     }
-    return parseProject(text).data.picks;
+    return parseProject(text).data;
   } catch {
     return null;
   }
@@ -203,11 +204,31 @@ function showLive(picks: Pick[]) {
   for (const fn of afterRedraw) fn();
 }
 
+/** Shows the site's name and tagline as they are in the repo, so renaming doesn't wait for a rebuild. */
+function showSite(site: SiteConfig) {
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="fp-title"]');
+  const old = meta?.content ?? '';
+  if (site.title && site.title !== old) {
+    document.querySelectorAll('[data-site-title]').forEach((n) => (n.textContent = site.title));
+    // Tab titles are "<Page> · <site name>", or just the name on the front page.
+    const i = old ? document.title.lastIndexOf(old) : -1;
+    document.title = i >= 0 ? document.title.slice(0, i) + site.title + document.title.slice(i + old.length) : document.title;
+    if (meta) meta.content = site.title;
+  }
+  const tagline = document.querySelector<HTMLElement>('[data-site-tagline]');
+  if (tagline && tagline.textContent !== site.tagline) {
+    tagline.textContent = site.tagline;
+    tagline.hidden = !site.tagline;
+  }
+}
+
 /** Loads the live posts and redraws if anything changed since the page was built (or last checked). */
 async function refreshLive() {
   await builtPicks();
-  const picks = await fetchLivePicks();
-  if (picks) showLive(picks); // no-op when nothing changed
+  const data = await fetchLive();
+  if (!data) return;
+  showSite(data.site);
+  showLive(data.picks); // no-op when nothing changed
 }
 
 // ---------------------------------------------------------------------------
@@ -228,7 +249,144 @@ async function accountName(): Promise<string> {
   return repo().split('/')[0];
 }
 
+/** The sign-in service (see worker/), or '' when this site uses pasted tokens only. */
+const AUTH = metaContent('fp-auth').replace(/\/+$/, '');
+
+type AuthResult = { token?: string; login?: string; error?: string; nonce?: string };
+
+/**
+ * Signs in with GitHub in a small popup run by the sign-in service, so the curator never leaves
+ * this page. Once they've approved it, the popup opens and closes on its own.
+ * Resolves with null if the popup is closed without signing in.
+ */
+function githubPopup(): Promise<{ token: string; login: string } | null> {
+  const nonce = crypto.randomUUID();
+  store.set(KEYS.pending, nonce);
+  const u = new URL(`${AUTH}/login`);
+  u.searchParams.set('origin', location.origin);
+  u.searchParams.set('return', location.href.split('#')[0]);
+  u.searchParams.set('nonce', nonce);
+  // Sign-in only works on this repo: the service's GitHub App is installed on it alone.
+  u.searchParams.set('kind', 'site');
+  u.searchParams.set('repo', repo());
+  const w = 520;
+  const ht = 720;
+  const popup = window.open(u.href, 'fp-signin', `popup,width=${w},height=${ht},left=${Math.round(screenX + (outerWidth - w) / 2)},top=${Math.round(screenY + (outerHeight - ht) / 2)}`);
+  if (!popup) return Promise.reject(new Error('Your browser blocked the sign-in window. Allow pop-ups for this site and try again.'));
+  return new Promise((resolve, reject) => {
+    const authOrigin = new URL(AUTH).origin;
+    const finish = (r: AuthResult | null) => {
+      window.removeEventListener('message', onMessage);
+      clearInterval(timer);
+      store.set(KEYS.pending, '');
+      if (!r) resolve(null);
+      else if (r.error || !r.token) reject(new Error(r.error || 'GitHub didn\'t sign you in.'));
+      else resolve({ token: r.token, login: r.login ?? '' });
+    };
+    const onMessage = (e: MessageEvent) => {
+      const d = e.data as (AuthResult & { type?: string }) | null;
+      if (e.origin === authOrigin && d?.type === 'fp-auth' && d.nonce === nonce) finish(d);
+    };
+    window.addEventListener('message', onMessage);
+    // Closed without a message: cancelled, or the popup finished by redirecting (see takeRedirectedSignIn),
+    // in which case the "storage" listener in main() picks up the new token.
+    const timer = setInterval(() => {
+      if (popup.closed) setTimeout(() => finish(null), 300);
+    }, 500);
+  });
+}
+
+/**
+ * If the popup lost its link back to this page, the service sends it here with the result in the
+ * address. Store it (the opening tab sees the change) and close the popup.
+ */
+function takeRedirectedSignIn(): boolean {
+  if (!location.hash.startsWith('#fp-auth=')) return false;
+  let r: AuthResult = {};
+  try {
+    r = JSON.parse(decodeURIComponent(location.hash.slice('#fp-auth='.length))) as AuthResult;
+  } catch {
+    /* ignore a mangled address */
+  }
+  history.replaceState(null, '', location.pathname + location.search);
+  const expected = store.get(KEYS.pending);
+  if (!r.token || !expected || r.nonce !== expected) return false;
+  store.set(KEYS.pending, '');
+  store.set(KEYS.login, r.login ?? '');
+  store.set(KEYS.token, r.token);
+  if (window.name === 'fp-signin') window.close();
+  return true;
+}
+
+/** Checks the newly signed-in account can write to this site's repo; undoes the sign-in if not. */
+async function confirmAccess(token: string, login: string): Promise<void> {
+  const previous = { token: store.get(KEYS.token), login: store.get(KEYS.login) };
+  store.set(KEYS.token, token);
+  try {
+    const info = await gh<{ permissions?: { push?: boolean } }>('');
+    if (info.permissions && !info.permissions.push) {
+      throw new GitHubError(`You're signed in to GitHub as ${login || 'an account'} that can't post to ${repo()}. Sign in with the account that owns this site.`, 403);
+    }
+    store.set(KEYS.login, login || (await accountName()));
+  } catch (err) {
+    store.set(KEYS.token, previous.token);
+    store.set(KEYS.login, previous.login);
+    throw err;
+  }
+}
+
 function signIn(onDone: () => void) {
+  if (!AUTH || !repo()) return tokenSignIn(onDone);
+  const go = el('button', { type: 'button', class: 'fp-primary fp-github' }, store.get(KEYS.token) ? 'Switch account' : 'Sign in with GitHub');
+  const out = el('button', { type: 'button' }, 'Sign out');
+  const cancel = el('button', { type: 'button' }, store.get(KEYS.token) ? 'Close' : 'Cancel');
+  const useToken = el('a', { href: '#' }, 'Use a token instead');
+  const error = el('p', { class: 'fp-error' });
+  const on = signedIn();
+  const box = el(
+    'div',
+    {},
+    el('h2', {}, on ? `Signed in as ${store.get(KEYS.login) || 'curator'}` : 'Curator sign-in'),
+    el('p', {}, on ? `You can post, edit and delete on this site (${repo()}).` : 'Sign in with the GitHub account that owns this site to post, edit and delete from here.'),
+    error,
+    el('div', { class: 'fp-actions' }, on ? out : null, cancel, go),
+    el('p', { class: 'fp-note' }, 'You stay signed in in this browser only. ', useToken),
+  );
+  const close = modal(box);
+  cancel.addEventListener('click', close);
+  useToken.addEventListener('click', (e) => {
+    e.preventDefault();
+    close();
+    tokenSignIn(onDone);
+  });
+  out.addEventListener('click', () => {
+    store.set(KEYS.token, '');
+    store.set(KEYS.login, '');
+    close();
+    onDone();
+    toast('Signed out');
+  });
+  go.addEventListener('click', async () => {
+    go.disabled = true;
+    error.textContent = '';
+    try {
+      const r = await githubPopup();
+      if (!r) return;
+      await confirmAccess(r.token, r.login);
+      close();
+      onDone();
+      toast('Signed in');
+    } catch (err) {
+      error.textContent = errText(err);
+    } finally {
+      go.disabled = false;
+    }
+  });
+  go.focus();
+}
+
+/** Signing in by pasting a fine-grained token: for sites without the sign-in service. */
+function tokenSignIn(onDone: () => void) {
   const repoInput = el('input', { type: 'text', value: repo(), placeholder: 'you/your-site', autocomplete: 'off', spellcheck: 'false' });
   const tokenInput = el('input', { type: 'password', placeholder: 'github_pat_…', autocomplete: 'off' });
   const error = el('p', { class: 'fp-error' });
@@ -491,6 +649,60 @@ function editDialog(pick: Pick, article: HTMLElement) {
   });
 }
 
+/** The site's name (page header and browser tab) and tagline. */
+function renameDialog() {
+  const name = el('input', { type: 'text', maxlength: '100', autocomplete: 'off', 'aria-label': 'Site name' });
+  name.value = metaContent('fp-title');
+  const tagline = el('input', { type: 'text', maxlength: '200', autocomplete: 'off', placeholder: 'Optional', 'aria-label': 'Tagline' });
+  tagline.value = document.querySelector('[data-site-tagline]')?.textContent ?? '';
+  const error = el('p', { class: 'fp-error' });
+  const save = el('button', { type: 'submit', class: 'fp-primary' }, 'Save');
+  const cancel = el('button', { type: 'button' }, 'Cancel');
+  const form = el(
+    'form',
+    {},
+    el('h2', {}, 'Site name'),
+    el('label', {}, 'Name', name),
+    el('label', {}, 'Tagline', tagline),
+    el('p', { class: 'fp-note' }, 'Shown at the top of every page and in the browser tab. The RSS feed and the installed app pick it up with the next site build.'),
+    error,
+    el('div', { class: 'fp-actions' }, cancel, save),
+  );
+  const close = modal(form);
+  name.focus();
+  name.select();
+  cancel.addEventListener('click', close);
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const title = name.value.trim();
+    if (!title) return void (error.textContent = 'Enter a name.');
+    save.disabled = true;
+    error.textContent = '';
+    try {
+      await editProject((data) => {
+        setSiteValue(data, 'title', title);
+        setSiteValue(data, 'tagline', tagline.value.trim());
+        return `Rename site: ${truncate(title, 60)}`;
+      });
+      close();
+      toast('Saved');
+    } catch (err) {
+      error.textContent = errText(err);
+      save.disabled = false;
+    }
+  });
+}
+
+/** An "Edit name" button under the page header, for the signed-in curator. */
+function setUpRename() {
+  document.querySelectorAll('.fp-rename').forEach((b) => b.remove());
+  const masthead = document.querySelector('.masthead');
+  if (!signedIn() || !masthead) return;
+  const button = el('button', { type: 'button', class: 'fp-rename' }, 'Edit name');
+  button.addEventListener('click', renameDialog);
+  masthead.append(button);
+}
+
 async function deletePost(pick: Pick, article: HTMLElement) {
   if (!confirm(`Delete this post?\n\n${pick.comment || pick.title || pick.url}`)) return;
   try {
@@ -743,12 +955,15 @@ function setUpSharing() {
 
 async function main() {
   const kind = document.body.className;
+  if (takeRedirectedSignIn() && window.name === 'fp-signin') return;
   setUpSharing();
   if (kind === 'front' || kind === 'archive') {
     setUpFilters('article.post', 'posts');
     afterRedraw.push(() => void setUpPostTools(kind === 'archive'));
     keepLive();
   }
+  // Other pages don't update live, but still show the current name.
+  else void fetchLive().then((data) => data && showSite(data.site));
   if (kind === 'follow') setUpFollow();
   if (kind === 'inbox') setUpFilters('.river li[data-i]', 'stories');
   let items: InboxItem[] = [];
@@ -777,6 +992,7 @@ async function main() {
         });
       }
     }
+    setUpRename();
     if (kind === 'inbox') void setUpInbox(items);
     else if (kind === 'front' || kind === 'archive') void setUpPostTools(kind === 'archive');
     else if (kind === 'compose') setUpPost();
@@ -789,6 +1005,10 @@ async function main() {
   link?.addEventListener('click', (e) => {
     e.preventDefault();
     signIn(onSignIn);
+  });
+  // A sign-in finished in another tab or in the popup (see takeRedirectedSignIn).
+  window.addEventListener('storage', (e) => {
+    if (e.key === KEYS.token) onSignIn();
   });
   refresh();
 }
